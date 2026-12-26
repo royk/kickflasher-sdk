@@ -88,7 +88,8 @@ make -C firmware program-dfu
 ```
 
 The same ELF or `.bin` can be booted on this machine without a Daisy attached.
-The Python runner is the debug oracle. The native core is the fast path. See
+The Python runner is the debug oracle. The native core is the fast path. The
+browser page at `emu/web/` runs that core as WebAssembly. See
 [emu/README.md](emu/README.md).
 
 ## First firmware

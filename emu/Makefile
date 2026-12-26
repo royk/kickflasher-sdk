@@ -14,14 +14,27 @@ ifeq ($(shell uname),Darwin)
 LDFLAGS += -Wl,-rpath,$(abspath $(UNICORN_LIB))
 endif
 
-.PHONY: all clean native
+.PHONY: all clean native interp diff
 
 all: native
 
 native: kf_emu_native
 
+interp: kf_interp_boot
+
+diff: kf_diff
+
 kf_emu_native: kf_emu.c kf_emu_cli.c kf_emu.h
 	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ kf_emu.c kf_emu_cli.c $(LDFLAGS)
 
+kf_diff: kf_diff.c kf_emu.c kf_emu.h kf_cpu.c kf_cpu.h kf_vfp.c kf_interp.c kf_interp.h
+	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ kf_diff.c kf_emu.c kf_cpu.c kf_vfp.c kf_interp.c $(LDFLAGS)
+
+kf_boot_diff: kf_boot_diff.c kf_emu.c kf_emu.h kf_cpu.c kf_cpu.h kf_vfp.c kf_interp.c kf_interp.h
+	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ kf_boot_diff.c kf_emu.c kf_cpu.c kf_vfp.c kf_interp.c $(LDFLAGS)
+
+kf_interp_boot: kf_interp.c kf_interp.h kf_cpu.c kf_cpu.h kf_vfp.c
+	$(CC) $(CFLAGS) -I. -o $@ kf_interp.c kf_cpu.c kf_vfp.c -lm
+
 clean:
-	rm -f kf_emu_native
+	rm -f kf_emu_native kf_diff kf_interp_boot

@@ -26,8 +26,14 @@ emu/.venv/
 emu/__pycache__/
 **/__pycache__/
 emu/kf_emu_native
+emu/.unicorn-src/
+emu/.unicorn-wasm/
 emu/web/node_modules/
 emu/web/vendor/
+emu/web/kf_emu.js
+emu/web/kf_emu.wasm
+emu/web/kf_emu_wasm.js
+emu/web/kf_emu_wasm.wasm
 
 # Local screen captures and unfinished downloads
 *.ppm

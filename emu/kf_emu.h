@@ -53,6 +53,12 @@ const char *kf_stop_reason(KfMachine *m);
 /* Slice runner kept so the native core can be compared with kf_emu.py. */
 int kf_run_slice(KfMachine *m, int slice_insns);
 
+/* Instruction stepper used to check a replacement CPU against Unicorn. */
+int kf_step(KfMachine *m, int count);
+void kf_regs(KfMachine *m, uint32_t r[16], uint32_t *xpsr, uint32_t *fpscr);
+void kf_vfp_regs(KfMachine *m, uint64_t d[16], uint32_t *fpscr);
+int kf_mem_read(KfMachine *m, uint32_t addr, void *dst, int size);
+
 #ifdef __cplusplus
 }
 #endif

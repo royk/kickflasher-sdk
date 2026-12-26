@@ -50,7 +50,33 @@ when each host audio block waited for the next firmware callback, and about
 
 ## Browser core
 
-`emu/web/kf_machine.js` is a unicorn.js port of the same machine. It is not
-yet a usable browser emulator: unicorn.js traps or stalls on stock firmware,
-and the instruction-step workaround is far below real time. `/try` still
-uses the JavaScript stand-in until that core boots and runs in real time.
+The panel at `emu/web/` loads `kf_emu.js`. Build that module from the
+Thumb interpreter and the Wasm block JIT:
+
+```
+emu/wasm/build_jit_panel.sh
+python3 -m http.server 8777
+```
+
+`emu/wasm/build.sh` still builds the older Unicorn WASM core into the same
+`kf_emu.js` path.
+
+Open `http://127.0.0.1:8777/emu/web/`. The page boots stock
+`firmware/build/Kickflasher.bin`, draws the firmware framebuffer, and sends
+knob, button, and footswitch changes into the core. A `.bin` or `.elf` can
+be dropped on the page. The firmware samples buttons once per UI frame, so
+the page keeps a clicked button down until the firmware has sampled it.
+Holding Next FX switches the firmware from Drive to Tremolo, and moving a
+knob updates the parameter on the screen.
+
+Node measurement of the JIT, settled on the Drive screen:
+
+```
+emu/wasm/build_jit.sh
+node emu/web/kf_jit.js firmware/build/Kickflasher.elf
+```
+
+On this machine that run kept framebuffer hash `502c4a4f`, `audio=1029`,
+`fb=76800`, `effect=0`, and `spi1=307283`. Boot took about 1.1 s and one
+UI frame about 31 ms. The Wasm interpreter took about 7.4 s to boot and
+258 ms for the same frame.

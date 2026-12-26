@@ -188,8 +188,8 @@ static int map_ram(KfMachine *m, uint32_t base, uint32_t size)
     }
     if (m->ram_count >= MAX_RAM_BLOCKS)
         return -1;
-    uint8_t *buf = NULL;
-    if (posix_memalign((void **)&buf, 0x1000, size) != 0)
+    uint8_t *buf = (uint8_t *)aligned_alloc(0x1000, size);
+    if (!buf)
         return -1;
     memset(buf, 0, size);
     if (uc_mem_map_ptr(m->mu, base, size, UC_PROT_ALL, buf) != UC_ERR_OK) {
@@ -636,7 +636,8 @@ static int enter_exception(KfMachine *m, int irq)
     reg_write(m->mu, UC_ARM_REG_SP, sp);
     reg_write(m->mu, UC_ARM_REG_LR, EXC_RETURN_THREAD_MSP);
     reg_write(m->mu, UC_ARM_REG_PC, handler | 1u);
-    reg_write(m->mu, UC_ARM_REG_XPSR, (xpsr & 0xFF000000u) | (uint32_t)irq);
+    /* ITSTATE is stacked with xPSR and must be clear while the handler runs. */
+    reg_write(m->mu, UC_ARM_REG_XPSR, (xpsr & 0xF9FF0000u) | 0x01000000u | (uint32_t)irq);
     m->in_exception = 1;
     return 1;
 }
@@ -1120,4 +1121,35 @@ uint32_t kf_pc(KfMachine *m)
 const char *kf_stop_reason(KfMachine *m)
 {
     return m->stop_reason[0] ? m->stop_reason : NULL;
+}
+
+int kf_step(KfMachine *m, int count)
+{
+    if (count < 1)
+        return 0;
+    return emu_until(m, count);
+}
+
+void kf_regs(KfMachine *m, uint32_t r[16], uint32_t *xpsr, uint32_t *fpscr)
+{
+    for (int i = 0; i < 16; i++)
+        r[i] = reg_read(m->mu, CORE_REGS[i]);
+    r[15] &= ~1u;
+    if (xpsr)
+        *xpsr = reg_read(m->mu, UC_ARM_REG_XPSR);
+    if (fpscr)
+        *fpscr = reg_read(m->mu, UC_ARM_REG_FPSCR);
+}
+
+int kf_mem_read(KfMachine *m, uint32_t addr, void *dst, int size)
+{
+    return uc_mem_read(m->mu, addr, dst, (size_t)size) == UC_ERR_OK ? 0 : -1;
+}
+
+void kf_vfp_regs(KfMachine *m, uint64_t d[16], uint32_t *fpscr)
+{
+    for (int i = 0; i < 16; i++)
+        uc_reg_read(m->mu, UC_ARM_REG_D0 + i, &d[i]);
+    if (fpscr)
+        *fpscr = reg_read(m->mu, UC_ARM_REG_FPSCR);
 }
