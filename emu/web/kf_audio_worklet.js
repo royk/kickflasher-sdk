@@ -5,7 +5,7 @@ class KfAudioProcessor extends AudioWorkletProcessor {
     this.offset = 0;
     this.port.onmessage = (event) => {
       this.queue.push(event.data);
-      if (this.queue.length > 32) this.queue.splice(0, this.queue.length - 32);
+      if (this.queue.length > 48) this.queue.splice(0, this.queue.length - 48);
     };
   }
 

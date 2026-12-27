@@ -1,10 +1,13 @@
 /* Runs the Kickflasher WASM core off the page thread. */
 
-import createKfModule from "./kf_emu.js?v=boot4";
+import createKfModule from "./kf_emu.js?v=boot5";
 
 const FRAMES = 48;
 const BLOCK = FRAMES * 2;
 const SAMPLE_RATE = 48000;
+const BLOCK_MS = (FRAMES / SAMPLE_RATE) * 1000;
+const PREFILL_BLOCKS = 24;
+const IDLE_LEAD_BLOCKS = 4;
 
 let Module = null;
 let machine = 0;
@@ -21,6 +24,9 @@ let tonePhase = 0;
 let wavSamples = null;
 let wavOffset = 0;
 let micQueue = [];
+let paceOrigin = 0;
+let pacedBlocks = 0;
+let paceTimer = 0;
 
 const pump = new MessageChannel();
 pump.port1.onmessage = () => loop();
@@ -57,6 +63,40 @@ function ensureBuffers() {
   if (inPtr) return;
   inPtr = Module._malloc(BLOCK * 4);
   outPtr = Module._malloc(BLOCK * 4);
+}
+
+function resetPace() {
+  paceOrigin = performance.now();
+  pacedBlocks = 0;
+}
+
+function leadBlocks() {
+  return audioOn ? PREFILL_BLOCKS : IDLE_LEAD_BLOCKS;
+}
+
+function blocksDue() {
+  if (!paceOrigin) return leadBlocks();
+  const elapsed = performance.now() - paceOrigin;
+  return Math.floor(elapsed / BLOCK_MS) + leadBlocks();
+}
+
+function scheduleLoop() {
+  if (!running) return;
+  if (paceTimer) {
+    clearTimeout(paceTimer);
+    paceTimer = 0;
+  }
+  const due = blocksDue();
+  if (pacedBlocks < due) {
+    pump.port2.postMessage(0);
+    return;
+  }
+  const nextAt = paceOrigin + (pacedBlocks - leadBlocks()) * BLOCK_MS;
+  const wait = Math.max(1, nextAt - performance.now());
+  paceTimer = setTimeout(() => {
+    paceTimer = 0;
+    loop();
+  }, Math.min(wait, 8));
 }
 
 function fillInput() {
@@ -115,6 +155,7 @@ async function boot(bytes) {
   lastAudio = Module._kf_audio_callbacks(machine);
   lastWall = performance.now();
   lastFrame = lastWall;
+  resetPace();
   loop();
 }
 
@@ -125,7 +166,8 @@ function loop() {
   const t0 = performance.now();
   let blocks = 0;
   const hasAudio = Module._kf_audio_callbacks(machine) > 0;
-  while (blocks < 32 && performance.now() - t0 < 8) {
+  const due = blocksDue();
+  while (blocks < 32 && pacedBlocks < due && performance.now() - t0 < 8) {
     if (hasAudio) {
       fillInput();
       if (Module._kf_run_audio_block(machine, inPtr, outPtr, FRAMES) !== 0) {
@@ -143,6 +185,7 @@ function loop() {
       return;
     }
     blocks++;
+    pacedBlocks++;
   }
 
   const now = performance.now();
@@ -162,7 +205,7 @@ function loop() {
     lastAudio = audio;
     lastWall = now;
   }
-  pump.port2.postMessage(0);
+  scheduleLoop();
 }
 
 self.onmessage = async (event) => {
@@ -170,6 +213,10 @@ self.onmessage = async (event) => {
   try {
     if (msg.type === "load") {
       running = false;
+      if (paceTimer) {
+        clearTimeout(paceTimer);
+        paceTimer = 0;
+      }
       await boot(new Uint8Array(msg.bytes));
     } else if (msg.type === "knob" && machine) {
       Module._kf_set_knob(machine, msg.index, msg.value);
@@ -179,6 +226,8 @@ self.onmessage = async (event) => {
       Module._kf_set_footswitch(machine, msg.index, msg.pressed ? 1 : 0);
     } else if (msg.type === "audio") {
       audioOn = !!msg.on;
+      if (audioOn) resetPace();
+      if (running) scheduleLoop();
     } else if (msg.type === "input") {
       inputMode = msg.mode || "silence";
       if (msg.toneHz) toneHz = msg.toneHz;

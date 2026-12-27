@@ -2,7 +2,7 @@ const screen = document.getElementById("screen");
 const ctx = screen.getContext("2d");
 const statusEl = document.getElementById("status");
 const ledsEl = document.getElementById("leds");
-const worker = new Worker(new URL("./kf_worker.js?v=boot4", import.meta.url), { type: "module" });
+const worker = new Worker(new URL("./kf_worker.js?v=boot5", import.meta.url), { type: "module" });
 
 const knobNames = ["Knob 1", "Knob 2", "Knob 3", "Knob 4"];
 const buttonNames = ["Button 1", "Button 2", "Button 3", "Button 4"];
@@ -116,7 +116,7 @@ async function loadStock() {
 async function ensureAudio() {
   if (!audioCtx) {
     audioCtx = new AudioContext({ sampleRate: 48000 });
-    await audioCtx.audioWorklet.addModule("./kf_audio_worklet.js");
+    await audioCtx.audioWorklet.addModule("./kf_audio_worklet.js?v=boot5");
     audioNode = new AudioWorkletNode(audioCtx, "kf-audio", { outputChannelCount: [2] });
     audioNode.connect(audioCtx.destination);
   }
