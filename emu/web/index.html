@@ -5,81 +5,390 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Kickflasher emulator</title>
   <style>
-    :root { color-scheme: dark; }
+    :root {
+      color-scheme: dark;
+      --bg: #100f0d;
+      --raise: #1a1814;
+      --line: #322e28;
+      --text: #f6f1e7;
+      --muted: #cbbfae;
+      --accent: #ffb000;
+      --cyan: #7ee0ea;
+    }
+    * { box-sizing: border-box; }
     body {
       margin: 0;
       min-height: 100vh;
-      background: #111;
-      color: #eee;
-      font: 15px/1.4 ui-sans-serif, system-ui, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      font: 15px/1.45 "Avenir Next", Avenir, "Segoe UI", ui-sans-serif, system-ui, sans-serif;
     }
-    main { max-width: 760px; margin: 0 auto; padding: 24px 16px 40px; }
-    h1 { font-size: 22px; font-weight: 600; margin: 0 0 8px; }
-    p { color: #bbb; margin: 0 0 16px; }
-    .panel {
-      background: #1b1b1b;
-      border: 1px solid #333;
+    main {
+      max-width: 1120px;
+      margin: 0 auto;
+      padding: 20px 16px 36px;
+    }
+    h1 {
+      font-size: 22px;
+      font-weight: 650;
+      letter-spacing: -0.03em;
+      margin: 0 0 6px;
+    }
+    .lede { color: var(--muted); margin: 0 0 16px; }
+    .stage {
+      display: grid;
+      grid-template-columns: minmax(320px, 34rem) minmax(240px, 1fr);
+      gap: 20px;
+      align-items: start;
+    }
+    .pedal {
+      width: min(100%, 34rem);
+      padding: 0.7rem 0.7rem 1.1rem;
+      border-radius: 18px;
+      background: linear-gradient(180deg, #3a3d42 0%, #23262b 18%, #1a1c20 100%);
+      box-shadow:
+        0 24px 50px rgba(0, 0, 0, 0.45),
+        inset 0 1px 0 rgba(255, 255, 255, 0.12);
+      user-select: none;
+    }
+    .pedal-top {
+      display: flex;
+      justify-content: space-between;
+      gap: 0.3rem;
+      margin-bottom: 0.7rem;
+      padding: 0.45rem 0.55rem;
+      border-radius: 8px;
+      background: #2c3036;
+      color: #c5c8ce;
+      font-size: 0.62rem;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+    }
+    .jack {
+      display: grid;
+      justify-items: center;
+      gap: 0.18rem;
+    }
+    .jack.in::before {
+      content: "";
+      width: 0.42rem;
+      height: 0.42rem;
+      border-radius: 50%;
+      background: #4a4f57;
+      box-shadow: inset 0 0 0 1px #1a1c20;
+    }
+    .jack.in.live {
+      color: #9aecf8;
+    }
+    .jack.in.live::before {
+      background: #7ee0ea;
+      box-shadow: 0 0 8px rgba(126, 224, 234, 0.9);
+    }
+    .fw-name {
+      margin: 0 0 0.7rem;
+      color: #d7dbe1;
+      font-size: 0.78rem;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      text-align: center;
+    }
+    .pedal-face {
+      padding: 1rem 0.8rem 1.2rem;
+      border-radius: 12px;
+      background: radial-gradient(circle at 50% 0%, #2a2d32, #141518 70%);
+      box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.04);
+    }
+    .screen-bezel {
+      width: min(100%, 22rem);
+      margin: 0 auto 1.1rem;
+      padding: 0.7rem 0.7rem 0.85rem;
+      border-radius: 10px;
+      background: #0b0c0e;
+      box-shadow:
+        inset 0 0 0 2px #2a2e34,
+        0 0 0 1px #3a3f46;
+    }
+    canvas#screen {
+      display: block;
+      width: 100%;
+      height: auto;
+      background: #07080a;
+      image-rendering: pixelated;
+    }
+    .ctrl-row {
+      display: grid;
+      grid-template-columns: auto 1fr auto;
+      gap: 0.45rem;
+      align-items: center;
+    }
+    .side-btns {
+      display: grid;
+      gap: 0.7rem;
+    }
+    .side-btn, .foot, .knob {
+      border: 0;
+      padding: 0;
+      background: none;
+      color: inherit;
+      cursor: pointer;
+    }
+    .side-btn span, .knob-label, .foot-label {
+      display: block;
+      margin-top: 0.25rem;
+      color: #b7bdc6;
+      font-size: 0.62rem;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-align: center;
+    }
+    .side-btn i {
+      display: block;
+      width: 1.15rem;
+      height: 1.15rem;
+      margin: 0 auto;
+      border-radius: 50%;
+      background: radial-gradient(circle at 35% 30%, #f2f4f7, #8d939c 55%, #4d535c);
+      box-shadow: 0 1px 0 #0b0c0e;
+    }
+    .side-btn.held i, .side-btn:active i {
+      background: radial-gradient(circle at 35% 30%, #ffe08a, #ffb000 60%, #8a5a00);
+    }
+    .knobs {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 0.25rem;
+    }
+    .knob {
+      display: grid;
+      justify-items: center;
+      touch-action: none;
+      cursor: ns-resize;
+    }
+    .knob-dial {
+      position: relative;
+      width: 3.4rem;
+      height: 3.4rem;
+      border-radius: 50%;
+      background: repeating-conic-gradient(from 0deg, #d7dbe1 0 8deg, #8b919a 8deg 16deg);
+      box-shadow:
+        inset 0 0 0 6px #c5c9d0,
+        0 3px 0 #0c0d10;
+    }
+    .knob-dial::after {
+      content: "";
+      position: absolute;
+      inset: 0.46rem;
+      border-radius: 50%;
+      background: radial-gradient(circle at 35% 30%, #f7f8fa, #9aa1aa 62%, #5c636c);
+    }
+    .knob-mark {
+      position: absolute;
+      left: 50%;
+      top: 0.42rem;
+      z-index: 1;
+      width: 0.16rem;
+      height: 0.78rem;
+      background: #1a1c20;
+      transform-origin: 50% 1.28rem;
+    }
+    .knob:focus-visible, .side-btn:focus-visible, .foot:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 3px;
+    }
+    .feet {
+      display: flex;
+      justify-content: space-around;
+      margin-top: 1.3rem;
+    }
+    .foot-ring {
+      display: grid;
+      place-items: center;
+      width: 4.8rem;
+      height: 4.8rem;
+      margin: 0 auto;
+      border-radius: 50%;
+      background: #0e1013;
+    }
+    .foot[data-foot="0"] .foot-ring {
+      box-shadow: 0 0 0 4px #5ad0e6, 0 0 18px rgba(90, 208, 230, 0.55);
+    }
+    .foot[data-foot="1"] .foot-ring {
+      box-shadow: 0 0 0 4px #ffb000, 0 0 18px rgba(255, 176, 0, 0.5);
+    }
+    .foot.latched[data-foot="0"] .foot-ring {
+      box-shadow: 0 0 0 5px #9aecf8, 0 0 26px rgba(90, 208, 230, 0.9);
+    }
+    .foot.latched[data-foot="1"] .foot-ring {
+      box-shadow: 0 0 0 5px #ffd36a, 0 0 26px rgba(255, 176, 0, 0.9);
+    }
+    .foot-cap {
+      width: 2.5rem;
+      height: 2.5rem;
+      border-radius: 50%;
+      background: radial-gradient(circle at 35% 30%, #f4f6f8, #9aa1aa 58%, #4e545c);
+      box-shadow: 0 2px 0 #0b0c0e;
+    }
+    .side {
+      background: var(--raise);
+      border: 1px solid var(--line);
       border-radius: 12px;
       padding: 16px;
     }
-    canvas#screen {
-      width: 640px;
-      max-width: 100%;
-      height: auto;
-      image-rendering: pixelated;
-      background: #000;
-      display: block;
-      margin: 0 auto 16px;
-    }
-    .row { display: flex; gap: 12px; flex-wrap: wrap; margin: 12px 0; }
-    label { display: grid; gap: 4px; flex: 1; min-width: 120px; color: #ccc; }
-    button, .file {
-      background: #2a2a2a;
-      color: #eee;
-      border: 1px solid #444;
+    .row { display: flex; gap: 10px; flex-wrap: wrap; margin: 0 0 12px; }
+    label { display: grid; gap: 4px; flex: 1; min-width: 140px; color: var(--muted); }
+    button.chrome, .file, select {
+      background: #241f1a;
+      color: var(--text);
+      border: 1px solid var(--line);
       border-radius: 8px;
       padding: 8px 12px;
     }
-    button:active, button.held { background: #3d6; color: #111; }
-    #leds { display: flex; gap: 4px; justify-content: center; margin-top: 8px; }
-    #leds span { width: 12px; height: 12px; border-radius: 50%; background: #222; }
-    #status { margin-top: 12px; color: #9cf; min-height: 1.4em; }
     #drop {
-      border: 1px dashed #555;
+      border: 1px dashed #555044;
       border-radius: 8px;
       padding: 12px;
       text-align: center;
-      color: #aaa;
+      color: var(--muted);
+    }
+    #status { margin-top: 12px; color: #9fd4d8; min-height: 1.4em; }
+    .hint { color: var(--muted); font-size: 13px; margin: 12px 0 0; }
+    .group {
+      margin: 0 0 14px;
+      padding: 10px 0 0;
+      border-top: 1px solid var(--line);
+    }
+    .group h2 {
+      margin: 0 0 8px;
+      font-size: 13px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      color: var(--muted);
+    }
+    .labels {
+      display: grid;
+      gap: 8px;
+    }
+    .labels input {
+      background: #241f1a;
+      color: var(--text);
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 8px 10px;
+    }
+    .label-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+    #share-url {
+      width: 100%;
+      margin-top: 8px;
+      background: #241f1a;
+      color: var(--text);
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 8px 10px;
+      font-size: 12px;
+    }
+    @media (max-width: 860px) {
+      .stage { grid-template-columns: 1fr; }
+      .pedal { margin: 0 auto; }
     }
   </style>
 </head>
 <body>
   <main>
     <h1>Kickflasher emulator</h1>
-    <p>Runs stock or dropped firmware on an emulated STM32H750. The screen, knobs, buttons, and footswitches are the real firmware. A click keeps the button down for about two seconds so the firmware can sample it.</p>
-    <div class="panel">
-      <canvas id="screen" width="320" height="240"></canvas>
-      <div id="leds"></div>
-      <div class="row" id="knobs"></div>
-      <div class="row" id="buttons"></div>
-      <div class="row" id="feet"></div>
-      <div class="row">
-        <button id="load-stock" type="button">Load stock firmware</button>
-        <button id="audio" type="button">Start audio</button>
-        <label>Input
-          <select id="input-mode">
-            <option value="tone" selected>220 Hz tone</option>
-            <option value="silence">Silence</option>
-            <option value="wav">WAV file</option>
-            <option value="mic">Microphone</option>
-          </select>
-        </label>
-        <input id="wav-file" class="file" type="file" accept="audio/*" hidden>
+    <p class="lede">Stock or dropped firmware on an emulated Daisy Seed. The screen, knobs, buttons, footswitches, and LED rings follow the firmware.</p>
+    <div class="stage">
+      <div class="pedal" id="pedal">
+        <div class="pedal-top">
+          <span class="jack in" id="jack-in1" data-in="1">IN 1</span>
+          <span class="jack in" id="jack-in2" data-in="2">IN 2</span>
+          <span class="jack in" id="jack-in3" data-in="3">IN 3</span>
+          <span class="jack">OUT 1</span>
+          <span class="jack">OUT 2</span>
+          <span class="jack">USB</span>
+          <span class="jack">9V</span>
+        </div>
+        <div class="pedal-face">
+          <p class="fw-name" id="fw-name">Kickflasher</p>
+          <div class="screen-bezel">
+            <canvas id="screen" width="320" height="240" aria-label="Pedal screen"></canvas>
+          </div>
+          <div class="ctrl-row">
+            <div class="side-btns" id="btns-left"></div>
+            <div class="knobs" id="knobs"></div>
+            <div class="side-btns" id="btns-right"></div>
+          </div>
+          <div class="feet" id="feet"></div>
+        </div>
       </div>
-      <div id="drop">Drop a Kickflasher .bin or .elf here</div>
-      <div id="status">Idle</div>
+      <div class="side">
+        <div class="row">
+          <button class="chrome" id="load-stock" type="button">Load stock firmware</button>
+        </div>
+        <div class="group">
+          <h2>IN 1 / IN 2</h2>
+          <div class="row">
+            <button class="chrome" id="audio" type="button">Start audio</button>
+            <label>Source
+              <select id="input-mode">
+                <option value="tone" selected>220 Hz tone</option>
+                <option value="silence">Silence</option>
+                <option value="wav">WAV file</option>
+                <option value="mic">Microphone</option>
+              </select>
+            </label>
+            <input id="wav-file" class="file" type="file" accept="audio/*" hidden>
+          </div>
+        </div>
+        <div class="group">
+          <h2>IN 3 sidechain</h2>
+          <div class="row">
+            <button class="chrome" id="audio-in3" type="button">Start IN 3</button>
+            <label>Source
+              <select id="input-mode-in3">
+                <option value="tone" selected>110 Hz tone</option>
+                <option value="silence">Silence</option>
+                <option value="wav">WAV file</option>
+                <option value="mic">Microphone</option>
+              </select>
+            </label>
+            <input id="wav-file-in3" class="file" type="file" accept="audio/*" hidden>
+          </div>
+        </div>
+        <div id="drop">Drop a Kickflasher .bin or .elf here</div>
+        <div class="group" id="label-panel">
+          <h2>Labels</h2>
+          <div class="labels">
+            <label>Firmware
+              <input id="label-fw" type="text" maxlength="40" value="Kickflasher">
+            </label>
+            <div class="label-grid">
+              <label>Knob 1 <input id="label-k1" type="text" maxlength="16" value="K1"></label>
+              <label>Knob 2 <input id="label-k2" type="text" maxlength="16" value="K2"></label>
+              <label>Knob 3 <input id="label-k3" type="text" maxlength="16" value="K3"></label>
+              <label>Knob 4 <input id="label-k4" type="text" maxlength="16" value="K4"></label>
+              <label>Button 1 <input id="label-b1" type="text" maxlength="16" placeholder="FX previous"></label>
+              <label>Button 2 <input id="label-b2" type="text" maxlength="16" placeholder="FX next"></label>
+              <label>Button 3 <input id="label-b3" type="text" maxlength="16" placeholder="Page previous"></label>
+              <label>Button 4 <input id="label-b4" type="text" maxlength="16" placeholder="Page next"></label>
+              <label>FS1 <input id="label-fs1" type="text" maxlength="16" value="FS1"></label>
+              <label>FS2 <input id="label-fs2" type="text" maxlength="16" value="FS2"></label>
+            </div>
+            <div class="row">
+              <button class="chrome" id="apply-labels" type="button">Apply labels</button>
+              <button class="chrome" id="share-link" type="button">Copy share link</button>
+            </div>
+            <input id="share-url" type="text" readonly hidden>
+          </div>
+        </div>
+        <div id="status">Idle</div>
+        <p class="hint">Drag a knob, tap a side button, click a footswitch to latch. Left footswitch is bypass on stock firmware. IN 1 and IN 2 feed the stereo codec. IN 3 is the sidechain jack. A share link stores the labels and the loaded firmware.</p>
+      </div>
     </div>
   </main>
-  <script type="module" src="./panel.js?v=boot6"></script>
+  <script type="module" src="./panel.js?v=boot16"></script>
 </body>
 </html>

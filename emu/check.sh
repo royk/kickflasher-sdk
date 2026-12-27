@@ -95,3 +95,38 @@ PY
     fi
     rm -f "$wasm_out"
 fi
+
+if command -v arm-none-eabi-g++ >/dev/null 2>&1; then
+    make -C examples/Sidechain
+    side_wav=$(mktemp /tmp/kf-sidechain.XXXXXX.wav)
+    if emu/kf_emu_native --elf examples/Sidechain/build/Sidechain.elf \
+        --sidechain 110 --wav-out "$side_wav" --bench 200 >/tmp/kf-sidechain.out
+    then
+        python3 - "$side_wav" <<'PY'
+import math, struct, sys, wave
+path = sys.argv[1]
+with wave.open(path, "rb") as wav:
+    frames = wav.getnframes()
+    raw = wav.readframes(frames)
+    ch = wav.getnchannels()
+    sw = wav.getsampwidth()
+if sw != 2 or frames < 48:
+    print("FAIL sidechain: unexpected WAV")
+    sys.exit(1)
+samples = struct.unpack("<" + "h" * (len(raw) // 2), raw)
+left = samples[0::ch]
+acc = sum(s * s for s in left) / max(1, len(left))
+rms = math.sqrt(acc) / 32768.0
+if rms < 0.05:
+    print("FAIL sidechain: IN 3 did not reach firmware, rms=%.4f" % rms)
+    sys.exit(1)
+print("PASS sidechain rms=%.4f" % rms)
+PY
+    else
+        echo "FAIL sidechain: native run failed"
+        cat /tmp/kf-sidechain.out
+        rm -f "$side_wav"
+        exit 1
+    fi
+    rm -f "$side_wav"
+fi

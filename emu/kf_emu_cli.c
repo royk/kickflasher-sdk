@@ -208,7 +208,8 @@ static void usage(const char *argv0)
     fprintf(stderr,
             "usage: %s [--elf file] [--bin file] [--ppm file] [--bench blocks]\n"
             "          [--host-audio] [--tone hz] [--wav-in file] [--wav-out file]\n"
-            "          [--knob n value] [--button n] [--footswitch n]\n",
+            "          [--knob n value] [--button n] [--footswitch n]\n"
+            "          [--sidechain hz]\n",
             argv0);
 }
 
@@ -221,6 +222,7 @@ int main(int argc, char **argv)
     int bench_blocks = 0;
     int host_audio = 0;
     float tone_hz = 0.f;
+    float sidechain_hz = 0.f;
     float knobs[4];
     int knob_set[4] = {0, 0, 0, 0};
     int buttons[4] = {0, 0, 0, 0};
@@ -240,6 +242,9 @@ int main(int argc, char **argv)
             host_audio = 1;
         else if (!strcmp(argv[i], "--tone") && i + 1 < argc) {
             tone_hz = (float)atof(argv[++i]);
+            host_audio = 1;
+        } else if (!strcmp(argv[i], "--sidechain") && i + 1 < argc) {
+            sidechain_hz = (float)atof(argv[++i]);
             host_audio = 1;
         } else if (!strcmp(argv[i], "--wav-in") && i + 1 < argc) {
             wav_in = argv[++i];
@@ -329,15 +334,19 @@ int main(int argc, char **argv)
         bench_blocks = 200;
     if (tone_hz > 0.f && bench_blocks <= 0)
         bench_blocks = 200;
+    if (sidechain_hz > 0.f && bench_blocks <= 0)
+        bench_blocks = 200;
 
     if (bench_blocks > 0) {
         float in[KF_AUDIO_FRAMES * 2];
+        float in3[KF_AUDIO_FRAMES];
         float out[KF_AUDIO_FRAMES * 2];
         float *recorded = NULL;
         int recorded_frames = 0;
         int start = kf_audio_callbacks(m);
         double b0 = now_sec();
         double phase = 0.0;
+        double side_phase = 0.0;
         if (wav_out)
             recorded = calloc((size_t)bench_blocks * KF_AUDIO_FRAMES * 2u, sizeof(float));
         if (host_audio) {
@@ -350,6 +359,7 @@ int main(int argc, char **argv)
             }
             for (int i = 0; i < bench_blocks; i++) {
                 memset(in, 0, sizeof(in));
+                memset(in3, 0, sizeof(in3));
                 for (int f = 0; f < KF_AUDIO_FRAMES; f++) {
                     int frame = i * KF_AUDIO_FRAMES + f;
                     if (wav.samples && frame < wav.frames) {
@@ -361,7 +371,12 @@ int main(int argc, char **argv)
                         in[f * 2 + 1] = s;
                         phase += 2.0 * 3.141592653589793 * tone_hz / KF_SAMPLE_RATE;
                     }
+                    if (sidechain_hz > 0.f) {
+                        in3[f] = 0.2f * sinf((float)side_phase);
+                        side_phase += 2.0 * 3.141592653589793 * sidechain_hz / KF_SAMPLE_RATE;
+                    }
                 }
+                kf_set_sidechain(m, in3, KF_AUDIO_FRAMES);
                 if (kf_run_audio_block(m, in, out, KF_AUDIO_FRAMES) != 0) {
                     fprintf(stderr, "audio block failed: %s\n", kf_stop_reason(m));
                     kf_destroy(m);

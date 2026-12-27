@@ -15,6 +15,10 @@ int kf_load(KfInterp *m, const uint8_t *data, int len)
 void kf_set_knob(KfInterp *m, int index, float value) { kfi_set_knob(m, index, value); }
 void kf_set_button(KfInterp *m, int index, int pressed) { kfi_set_button(m, index, pressed); }
 void kf_set_footswitch(KfInterp *m, int index, int pressed) { kfi_set_footswitch(m, index, pressed); }
+void kf_set_sidechain(KfInterp *m, const float *samples, int frames)
+{
+    kfi_set_sidechain(m, samples, frames);
+}
 int kf_boot(KfInterp *m) { return kfi_boot(m); }
 int kf_run_audio_block(KfInterp *m, const float *in_lr, float *out_lr, int frames)
 {

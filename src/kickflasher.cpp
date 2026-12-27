@@ -4,6 +4,18 @@ using namespace daisy;
 
 namespace kickflasher
 {
+namespace
+{
+constexpr uint32_t kSidechainMagicAddr = 0x30007F00u;
+constexpr uint32_t kSidechainBufAddr   = 0x30007F04u;
+constexpr uint32_t kSidechainMagic     = 0x4B463353u; // KF3S
+constexpr size_t   kSidechainMax       = 48;
+}
+
+Kickflasher* Kickflasher::active_ = nullptr;
+daisy::AudioHandle::AudioCallback Kickflasher::user_cb_ = nullptr;
+daisy::AudioHandle::InterleavingAudioCallback Kickflasher::user_icb_ = nullptr;
+
 void Kickflasher::Init(bool boost)
 {
     seed.Configure();
@@ -15,6 +27,8 @@ void Kickflasher::Init(bool boost)
     InitRings();
     InitMidi();
     SetAudioBlockSize(48);
+    for(size_t i = 0; i < kSidechainMax; i++)
+        sidechain_buf[i] = 0.f;
 }
 
 void Kickflasher::DelayMs(size_t del)
@@ -26,26 +40,89 @@ void Kickflasher::SetHidUpdateRates()
 {
     for(int i = 0; i < KNOB_LAST; i++)
         knobs[i]->SetSampleRate(AudioCallbackRate());
+    sidechain.SetSampleRate(AudioCallbackRate());
 }
 
 void Kickflasher::StartAudio(AudioHandle::InterleavingAudioCallback cb)
 {
-    seed.StartAudio(cb);
+    active_   = this;
+    user_icb_ = cb;
+    user_cb_  = nullptr;
+    seed.StartAudio(AudioHookInterleaved);
 }
 
 void Kickflasher::StartAudio(AudioHandle::AudioCallback cb)
 {
-    seed.StartAudio(cb);
+    active_   = this;
+    user_cb_  = cb;
+    user_icb_ = nullptr;
+    seed.StartAudio(AudioHook);
 }
 
 void Kickflasher::ChangeAudioCallback(AudioHandle::InterleavingAudioCallback cb)
 {
-    seed.ChangeAudioCallback(cb);
+    active_   = this;
+    user_icb_ = cb;
+    user_cb_  = nullptr;
+    seed.ChangeAudioCallback(AudioHookInterleaved);
 }
 
 void Kickflasher::ChangeAudioCallback(AudioHandle::AudioCallback cb)
 {
-    seed.ChangeAudioCallback(cb);
+    active_   = this;
+    user_cb_  = cb;
+    user_icb_ = nullptr;
+    seed.ChangeAudioCallback(AudioHook);
+}
+
+void Kickflasher::AudioHook(AudioHandle::InputBuffer  in,
+                            AudioHandle::OutputBuffer out,
+                            size_t                    size)
+{
+    if(active_)
+        active_->CaptureSidechain(size);
+    if(user_cb_)
+        user_cb_(in, out, size);
+}
+
+void Kickflasher::AudioHookInterleaved(AudioHandle::InterleavingInputBuffer  in,
+                                       AudioHandle::InterleavingOutputBuffer out,
+                                       size_t                                size)
+{
+    if(active_)
+        active_->CaptureSidechain(size / 2);
+    if(user_icb_)
+        user_icb_(in, out, size);
+}
+
+void Kickflasher::CaptureSidechain(size_t size)
+{
+    if(size > kSidechainMax)
+        size = kSidechainMax;
+
+    volatile uint32_t* magic = reinterpret_cast<volatile uint32_t*>(kSidechainMagicAddr);
+    if(*magic == kSidechainMagic)
+    {
+        volatile float* src = reinterpret_cast<volatile float*>(kSidechainBufAddr);
+        for(size_t i = 0; i < size; i++)
+            sidechain_buf[i] = src[i];
+        return;
+    }
+
+    sidechain.Process();
+    float sample = (sidechain.Value() - 0.5f) * 2.f;
+    for(size_t i = 0; i < size; i++)
+        sidechain_buf[i] = sample;
+}
+
+float Kickflasher::GetSidechain() const
+{
+    return sidechain_buf[0];
+}
+
+float Kickflasher::GetSidechain(size_t index) const
+{
+    return index < kSidechainMax ? sidechain_buf[index] : 0.f;
 }
 
 void Kickflasher::StopAudio()
@@ -96,6 +173,7 @@ void Kickflasher::ProcessAnalogControls()
     knob2.Process();
     knob3.Process();
     knob4.Process();
+    sidechain.Process();
 }
 
 float Kickflasher::GetKnobValue(Knob k)
@@ -162,13 +240,14 @@ void Kickflasher::InitFootswitches()
 
 void Kickflasher::InitKnobs()
 {
-    AdcChannelConfig knob_init[KNOB_LAST];
-    knob_init[KNOB_1].InitSingle(pin_knob_1);
-    knob_init[KNOB_2].InitSingle(pin_knob_2);
-    knob_init[KNOB_3].InitSingle(pin_knob_3);
-    knob_init[KNOB_4].InitSingle(pin_knob_4);
+    AdcChannelConfig adc_init[KNOB_LAST + 1];
+    adc_init[KNOB_1].InitSingle(pin_knob_1);
+    adc_init[KNOB_2].InitSingle(pin_knob_2);
+    adc_init[KNOB_3].InitSingle(pin_knob_3);
+    adc_init[KNOB_4].InitSingle(pin_knob_4);
+    adc_init[KNOB_LAST].InitSingle(pin_sidechain);
 
-    seed.adc.Init(knob_init, KNOB_LAST);
+    seed.adc.Init(adc_init, KNOB_LAST + 1);
 
     knobs[KNOB_1] = &knob1;
     knobs[KNOB_2] = &knob2;
@@ -177,6 +256,7 @@ void Kickflasher::InitKnobs()
 
     for(int i = 0; i < KNOB_LAST; i++)
         knobs[i]->Init(seed.adc.GetPtr(i), seed.AudioCallbackRate());
+    sidechain.Init(seed.adc.GetPtr(KNOB_LAST), seed.AudioCallbackRate());
 }
 
 void Kickflasher::InitDisplay()

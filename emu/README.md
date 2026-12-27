@@ -83,7 +83,8 @@ SPI1 byte count.
 
 `--knob n value`, `--button n`, and `--footswitch n` use 1-based indices
 and are applied before boot. `--tone hz`, `--wav-in file`, and
-`--wav-out file` feed host audio. `--wav-in` accepts 16-bit PCM WAV.
+`--wav-out file` feed host audio. `--sidechain hz` feeds IN 3.
+`--wav-in` accepts 16-bit PCM WAV.
 
 On this machine, stock firmware after boot measured about 1.09x real time
 when each host audio block waited for the next firmware callback, and about
@@ -105,12 +106,19 @@ python3 -m http.server 8777
 Open `http://127.0.0.1:8777/emu/web/`. The page boots stock
 `firmware/build/Kickflasher.bin`, draws the firmware framebuffer, and sends
 knob, button, and footswitch changes into the core. A `.bin` or `.elf` can
-be dropped on the page. A full emulated screen refresh makes the firmware
-UI loop slow, so the page keeps a clicked button down for about two seconds.
-Input defaults
-to a 220 Hz tone; the page can also feed silence, a WAV file, or the
-microphone. On stock firmware, Button 2 switches Drive to Tremolo, and
-moving a knob updates the parameter on the screen.
+be dropped on the page. The page uses a CSS pedal mock, latches a
+footswitch click, and holds a switch long enough for firmware debounce.
+IN 1 and IN 2 stay silent until Start audio, then feed the selected source
+(220 Hz tone, silence, a WAV file, or the microphone) to the stereo codec.
+IN 3 is a separate sidechain source with its own Start control. Start IN 3
+feeds those samples into the firmware. Custom firmware reads them with
+`hw.GetSidechain(i)` in the audio callback. Jacks at the top of the pedal
+light only while that input is receiving audio. Stock firmware still reads
+IN 1 and IN 2. After a drop, set firmware, knob, button, and footswitch labels,
+then copy a share link. The link stores those labels, and the dropped firmware bytes
+when the image is not stock, so the `.bin` / `.elf` format stays unchanged.
+On stock firmware, Button 2 switches Drive to Tremolo, and moving a knob
+updates the parameter on the screen.
 
 Node measurement of the JIT, settled on the Drive screen:
 

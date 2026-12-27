@@ -2617,6 +2617,10 @@ int kf_jit_run(KfInterp *m, int count)
 #endif
     while (done < count) {
         kfi_service_exc_return(m);
+        if (kfi_spi_fast(m)) {
+            done++;
+            continue;
+        }
         uint32_t pc = cpu->r[15] & ~1u;
         JitBlock *block = lookup(pc);
 #ifdef __EMSCRIPTEN__
@@ -2647,6 +2651,10 @@ int kf_jit_run(KfInterp *m, int count)
                     /* Stay in compiled code while the next PC is already translated. */
                     while (done < count) {
                         kfi_service_exc_return(m);
+                        if (kfi_spi_fast(m)) {
+                            done++;
+                            break;
+                        }
                         if ((cpu->xpsr & 0x0600FC00u) != 0)
                             break;
                         JitBlock *next = lookup(cpu->r[15] & ~1u);

@@ -85,6 +85,8 @@
 #define RING_RESET_BYTES 32
 #define RING_FRAME_BYTES (KF_LED_COUNT * RING_BYTES_PER_LED + RING_RESET_BYTES)
 
+static uint32_t find_spi_fast(KfInterp *m);
+
 typedef struct {
     uint32_t base;
     uint32_t size;
@@ -104,6 +106,7 @@ typedef struct KfInterp {
     float knobs[4];
     int buttons[4];
     int feet[2];
+    float host_in3[KF_AUDIO_FRAMES];
     int in_exception;
     int pending_audio;
     uint32_t pending_audio_offset;
@@ -115,6 +118,7 @@ typedef struct KfInterp {
     uint8_t ring_shift[RING_FRAME_BYTES];
     int ring_shift_len;
     uint8_t leds[KF_LED_COUNT * 3];
+    uint32_t spi_fast_pc;
     char stop_reason[160];
 } KfInterp;
 
@@ -671,9 +675,29 @@ static int exc_return_pending(KfInterp *m)
     return (m->cpu.r[15] & 0xFFFFFF00u) == 0xFFFFFF00u;
 }
 
+static uint16_t sidechain_adc(float sample)
+{
+    float uni = sample * 0.5f + 0.5f;
+    if (uni < 0.f)
+        uni = 0.f;
+    if (uni > 1.f)
+        uni = 1.f;
+    return (uint16_t)(uni * 65535.f);
+}
+
+static void write_sidechain_mailbox(KfInterp *m)
+{
+    mem_write32(m, KF_SIDECHAIN_MAGIC_ADDR, KF_SIDECHAIN_MAGIC);
+    for (int i = 0; i < KF_AUDIO_FRAMES; i++) {
+        uint32_t bits;
+        memcpy(&bits, &m->host_in3[i], sizeof(bits));
+        mem_write32(m, KF_SIDECHAIN_BUF_ADDR + (uint32_t)i * 4u, bits);
+    }
+}
+
 static void fill_adc(KfInterp *m)
 {
-    uint16_t samples[4];
+    uint16_t samples[5];
     for (int i = 0; i < 4; i++) {
         float k = m->knobs[i];
         if (k < 0.f)
@@ -682,7 +706,8 @@ static void fill_adc(KfInterp *m)
             k = 1.f;
         samples[i] = (uint16_t)(k * 65535.f);
     }
-    for (int i = 0; i < 4; i++) {
+    samples[4] = sidechain_adc(m->host_in3[0]);
+    for (int i = 0; i < 5; i++) {
         raw_write(m, ADC_DMA_ADDR + (uint32_t)i * 2u, 1, samples[i] & 0xFF);
         raw_write(m, ADC_DMA_ADDR + (uint32_t)i * 2u + 1u, 1, samples[i] >> 8);
     }
@@ -741,6 +766,7 @@ static void service_audio(KfInterp *m)
     int half = m->audio_phase & 1;
     int words = 96;
     uint32_t offset = half ? (uint32_t)words : 0;
+    write_sidechain_mailbox(m);
     fill_audio_rx(m, offset, words);
     uint32_t lisr = mem_read32(m, DMA1_BASE);
     if (half == 0)
@@ -827,6 +853,7 @@ int kfi_load(KfInterp *m, const uint8_t *data, size_t len)
     reset_core(m);
     m->booted = 0;
     m->stop_reason[0] = 0;
+    m->spi_fast_pc = find_spi_fast(m);
     return 0;
 }
 
@@ -872,6 +899,52 @@ void *kfi_cpu(KfInterp *m)
     return &m->cpu;
 }
 
+static uint32_t find_spi_fast(KfInterp *m)
+{
+    /* HAL_SPI_Transmit prologue from this SDK's libDaisy build. */
+    static const uint8_t sig[] = {
+        0x2d, 0xe9, 0xf8, 0x43, 0x1d, 0x46, 0x90, 0xf8,
+        0x80, 0x30, 0x01, 0x2b, 0x00, 0xf0, 0xc0, 0x80
+    };
+    uint8_t *flash = ram_ptr(m, FLASH_BASE, FLASH_SIZE);
+    if (!flash)
+        return 0;
+    for (uint32_t i = 0; i + sizeof(sig) <= FLASH_SIZE; i++) {
+        if (memcmp(flash + i, sig, sizeof(sig)) == 0)
+            return FLASH_BASE + i;
+    }
+    return 0;
+}
+
+int kfi_spi_fast(KfInterp *m)
+{
+    uint32_t pc = m->cpu.r[15] & ~1u;
+    uint32_t hspi, buf, size, inst, base;
+    if (!m->spi_fast_pc || pc != m->spi_fast_pc)
+        return 0;
+    hspi = m->cpu.r[0];
+    buf = m->cpu.r[1];
+    size = m->cpu.r[2] & 0xffffu;
+    if (!hspi || !buf || !size)
+        return 0;
+    inst = mem_read32(m, hspi);
+    if (inst == SPI1_BASE)
+        base = SPI1_BASE;
+    else if (inst == SPI3_BASE)
+        base = SPI3_BASE;
+    else
+        return 0;
+    for (uint32_t i = 0; i < size; i++) {
+        uint8_t *p = ram_ptr(m, buf + i, 1);
+        if (!p)
+            return 0;
+        spi_tx(m, base, *p);
+    }
+    m->cpu.r[0] = 0;
+    m->cpu.r[15] = m->cpu.r[14] | 1u;
+    return 1;
+}
+
 int kfi_spi1_txdr(KfInterp *m, uint8_t **reg, int **bytes)
 {
     uint8_t *ptr = ram_ptr(m, SPI1_BASE + SPI_TXDR, 4);
@@ -915,6 +988,8 @@ static int emu_until(KfInterp *m, int count)
     for (int i = 0; i < count; i++) {
         if (exc_return_pending(m))
             leave_exception(m);
+        if (kfi_spi_fast(m))
+            continue;
         if (kf_cpu_step(&m->cpu) != 0) {
             set_stop(m, m->cpu.fault_msg[0] ? m->cpu.fault_msg : "cpu fault");
             return -1;
@@ -1059,6 +1134,16 @@ void kfi_set_footswitch(KfInterp *m, int index, int pressed)
         m->feet[index] = pressed ? 1 : 0;
 }
 
+void kfi_set_sidechain(KfInterp *m, const float *samples, int frames)
+{
+    memset(m->host_in3, 0, sizeof(m->host_in3));
+    if (!samples || frames <= 0)
+        return;
+    if (frames > KF_AUDIO_FRAMES)
+        frames = KF_AUDIO_FRAMES;
+    memcpy(m->host_in3, samples, (size_t)frames * sizeof(float));
+}
+
 int kfi_run_audio_block(KfInterp *m, const float *in_lr, float *out_lr, int frames)
 {
     if (frames != KF_AUDIO_FRAMES)
@@ -1067,6 +1152,7 @@ int kfi_run_audio_block(KfInterp *m, const float *in_lr, float *out_lr, int fram
         return -1;
     m->use_host_audio = 1;
     memcpy(m->host_in, in_lr, sizeof(m->host_in));
+    write_sidechain_mailbox(m);
     int start = m->audio_callbacks;
     for (int i = 0; i < 64; i++) {
         if (kfi_run_slice(m, RUN_SLICE_INSNS) != 0)
