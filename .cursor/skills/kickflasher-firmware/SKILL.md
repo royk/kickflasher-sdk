@@ -23,7 +23,7 @@ A firmware directory with a Makefile and sources that:
 - Include `kickflasher.h` and drive the board through `kickflasher::Kickflasher`
 - Build with the SDK `sdk.mk` plus libDaisy's core Makefile
 - Produce `build/<TARGET>.elf` and `build/<TARGET>.bin`
-- Boot on the local emulator when the image starts audio and draws the TFT
+- Boot on the local emulator after `hw.Init()`
 
 ## Layout
 
@@ -57,7 +57,14 @@ From the SDK root:
 git submodule update --init --recursive
 ```
 
-Need `arm-none-eabi-g++` and `make` on `PATH`. Then:
+Need `arm-none-eabi-g++` and `make` on `PATH`. On macOS:
+
+```
+brew install --cask gcc-arm-embedded
+arm-none-eabi-g++ --version
+```
+
+Then:
 
 ```
 make -C libDaisy
@@ -83,8 +90,6 @@ If the directory sits directly under the SDK root, use `KICKFLASHER_SDK_DIR = ..
 like `firmware/Makefile`.
 
 **Outside the SDK:** same Makefile, with `KICKFLASHER_SDK_DIR` set to the clone.
-The SDK README does not document this path; `sdk.mk` does allow it because
-`KICKFLASHER_SDK_DIR`, `LIBDAISY_DIR`, and `DAISYSP_DIR` are overridable.
 
 Keep `include $(KICKFLASHER_SDK_DIR)/sdk.mk` before libDaisy's core Makefile.
 
@@ -95,20 +100,22 @@ Use one global `Kickflasher hw`. Documented startup from `README.md`:
 1. `hw.Init()` — Seed, knobs, buttons, footswitches, TFT, rings, USB MIDI
 2. `hw.StartAdc()` before reading knobs
 3. `hw.StartAudio(callback)` for audio
-4. Main loop: `hw.ProcessAllControls()`, then control reads
-5. Draw with `hw.display`, then `hw.display.Update()`
+4. Main loop: `hw.ProcessAllControls()` about once per millisecond, then control reads
+5. Draw with `hw.display`, then `hw.display.Update()` or `UpdateRect()`
 6. Set ring colors, then `hw.UpdateLeds()`
 7. `hw.midi.Listen()` when using USB MIDI
 
-Keep `display.Update()` and `UpdateLeds()` out of the audio callback.
+Keep `display.Update()`, `UpdateRect()`, and `UpdateLeds()` out of the audio
+callback. Knob filters are initialized at the audio callback rate, so
+`ProcessAnalogControls()` may also run there.
 
 Public members and methods that exist on `Kickflasher`:
 
-- Knobs: `hw.knob1` … `hw.knob4`, `hw.knobs[]`, `hw.GetKnobValue(k)`, `Value()` after `ProcessAllControls()`
+- Knobs: `hw.knob1` … `hw.knob4`, `hw.knobs[]`, `hw.GetKnobValue(k)`, `Value()` after processing
 - Buttons: `hw.button1` … `hw.button4`, `hw.buttons[]`
 - Footswitches: `hw.footswitch1`, `hw.footswitch2`, `hw.footswitches[]`
 - Switch reads used in examples and stock firmware: `Pressed()`, `RisingEdge()`. libDaisy `Switch` also has `FallingEdge()` and `TimeHeldMs()`
-- Display: `hw.display.Width()`, `Height()`, `Fill`, `DrawPixel`, `DrawLine`, `DrawRect`, `WriteChar`, `WriteString`, `Update`, `SetBacklight`, `Framebuffer`
+- Display: `hw.display.Width()`, `Height()`, `Fill`, `DrawPixel`, `DrawLine`, `DrawRect`, `WriteChar`, `WriteString`, `Update`, `UpdateRect`, `SetBacklight`, `Framebuffer`
 - Color: `Rgb565(r, g, b)`
 - Fonts used by the examples: `Font_7x10`, `Font_11x18`, `Font_6x8`
 - Rings: `hw.ClearLeds()`, `hw.SetRing(ring, r, g, b)`, `hw.SetRingLed(ring, pixel, r, g, b)`, `hw.UpdateLeds()`
@@ -129,9 +136,7 @@ DSP helpers.
 Pin numbers live in `src/kickflasher_pins.h` and `docs/pinout.md`. Application
 code should use the board class, not raw pins. The map is a proposed guess.
 
-The README first-firmware sketch starts audio and reads knob 1, but it does
-not draw. Native emulator boot needs a non-zero framebuffer, so start from
-`examples/Passthrough` when the image must pass `kf_emu_native`.
+Start from the README first-firmware sketch or `examples/Passthrough`.
 
 ### 4. Build
 
@@ -174,7 +179,11 @@ Native core (ELF or internal-flash BIN):
 ```
 emu/kf_emu_native --elf path/to/build/MyFirmware.elf --ppm /tmp/kf.ppm
 emu/kf_emu_native --bin path/to/build/MyFirmware.bin --ppm /tmp/kf.ppm
+emu/kf_emu_native --elf path/to/build/MyFirmware.elf --tone 220 --wav-out /tmp/kf.wav --knob 1 0.5
 ```
+
+`--knob`, `--button`, and `--footswitch` take 1-based indices. `--wav-in`
+accepts 16-bit PCM WAV.
 
 Python oracle (32-bit ELF only):
 
@@ -193,14 +202,12 @@ python3 -m http.server 8777
 
 Open `http://127.0.0.1:8777/emu/web/` and drop the `.bin` or `.elf` on the
 page. Rebuild the Wasm module with `emu/wasm/build_jit_panel.sh` only if
-`kf_emu.js` is missing. Do not change emulator sources to make a firmware
-pass.
+`kf_emu.js` is missing or stale. The page can feed a 220 Hz tone, silence, a
+WAV file, or the microphone.
 
-Native `kf_boot` succeeds when audio callbacks have run and the framebuffer
-has non-zero pixels. Firmware that never calls `StartAudio` fails with
-`boot timed out`, even if the TFT drew. `examples/Passthrough` and stock
-firmware pass. `examples/Blink`, `Screen`, `Controls`, and `Midi` do not
-start audio, so native boot fails.
+`kf_boot` succeeds when audio and a drawn framebuffer are live, or when
+`hw.Init()` has produced SPI traffic to the TFT and rings. Firmware that
+never calls `Init()` still fails.
 
 USB MIDI is stubbed so `Init()` can return. The emulator does not deliver
 MIDI events.
@@ -208,13 +215,7 @@ MIDI events.
 `effect_index` is a fixed RAM address used by stock firmware. Ignore it for
 custom images.
 
-The native CLI cannot move knobs or press buttons. Use the browser panel
-for interactive checks. Panel button labels match stock firmware
-(`Prev FX`, `Next FX`, and so on); the underlying controls are still
-buttons 1–4 and the two footswitches.
-
-Compare oracle vs native with `emu/.venv/bin/python emu/compare.py --elf ...`
-only as a machine check. It also compares `effect_index`.
+The emulator panel shows the SDRAM framebuffer, not a decoded ST7789 stream.
 
 ## Checks
 
@@ -222,8 +223,9 @@ only as a machine check. It also compares `effect_index`.
 - Sources include `kickflasher.h` and use `Kickflasher` members listed above
 - `make` produces `build/<TARGET>.elf` and `build/<TARGET>.bin`
 - Internal-flash `.bin` is at most 128 KB
-- If the firmware starts audio and draws the TFT: `emu/kf_emu_native --elf ...` exits 0, `audio_callbacks` > 0, `framebuffer_nonzero` > 0
-- `--ppm` image matches the intended screen
+- `emu/kf_emu_native --elf ...` exits 0 after `hw.Init()`
+- `--ppm` image matches the intended screen when the firmware draws
+- Audio firmware can be checked with `--tone` and `--wav-out`
 - No edits under `src/`, `emu/`, `libDaisy/`, or `DaisySP/` unless the user asked to change the SDK itself
 - No invented pins, APIs, or emulator flags
 

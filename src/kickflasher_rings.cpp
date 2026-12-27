@@ -40,8 +40,8 @@ void Rings::Init()
     spi_cfg.clock_polarity = SpiHandle::Config::ClockPolarity::LOW;
     spi_cfg.clock_phase    = SpiHandle::Config::ClockPhase::ONE_EDGE;
     spi_cfg.nss            = SpiHandle::Config::NSS::SOFT;
-    // ~3 MHz: four SPI bits make one 1.25 us WS2812 bit.
-    spi_cfg.baud_prescaler  = SpiHandle::Config::BaudPrescaler::PS_32;
+    // PLL2P is 25 MHz. PS_8 is 3.125 MHz: four SPI bits make one 1.25 us WS2812 bit.
+    spi_cfg.baud_prescaler  = SpiHandle::Config::BaudPrescaler::PS_8;
     spi_cfg.pin_config.sclk = pin_ring_sck;
     spi_cfg.pin_config.mosi = pin_ring_data;
     spi_cfg.pin_config.miso = Pin();

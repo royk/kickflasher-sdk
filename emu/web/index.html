@@ -56,7 +56,7 @@
 <body>
   <main>
     <h1>Kickflasher emulator</h1>
-    <p>Runs stock or dropped firmware on an emulated STM32H750. The screen, knobs, buttons, and footswitches are the real firmware. A click keeps the button down until the firmware has sampled it.</p>
+    <p>Runs stock or dropped firmware on an emulated STM32H750. The screen, knobs, buttons, and footswitches are the real firmware. A click keeps the button down for about two seconds so the firmware can sample it.</p>
     <div class="panel">
       <canvas id="screen" width="320" height="240"></canvas>
       <div id="leds"></div>
@@ -66,11 +66,20 @@
       <div class="row">
         <button id="load-stock" type="button">Load stock firmware</button>
         <button id="audio" type="button">Start audio</button>
+        <label>Input
+          <select id="input-mode">
+            <option value="tone" selected>220 Hz tone</option>
+            <option value="silence">Silence</option>
+            <option value="wav">WAV file</option>
+            <option value="mic">Microphone</option>
+          </select>
+        </label>
+        <input id="wav-file" class="file" type="file" accept="audio/*" hidden>
       </div>
       <div id="drop">Drop a Kickflasher .bin or .elf here</div>
       <div id="status">Idle</div>
     </div>
   </main>
-  <script type="module" src="./panel.js?v=knob1"></script>
+  <script type="module" src="./panel.js?v=boot3"></script>
 </body>
 </html>

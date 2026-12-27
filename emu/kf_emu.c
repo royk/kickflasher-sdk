@@ -52,6 +52,7 @@
 #define TIM2_BASE 0x40000000u
 #define DMA1_BASE 0x40020000u
 #define ADC1_BASE 0x40022000u
+#define SAI1_BASE 0x40015800u
 #define USB_HS_BASE 0x40040000u
 #define USB_FS_BASE 0x40080000u
 #define RNG_BASE 0x48021800u
@@ -366,6 +367,11 @@ static int mmio_read(KfMachine *m, uint32_t addr, uint32_t *out)
     }
     if (addr == SPI1_BASE + SPI_SR || addr == SPI3_BASE + SPI_SR) {
         *out = SPI_SR_TXP | SPI_SR_EOT | SPI_SR_TXTF;
+        return 1;
+    }
+    /* SAI block SR. HAL waits until TX FIFO is not empty after DMA start. */
+    if (addr == SAI1_BASE + 0x18u || addr == SAI1_BASE + 0x38u) {
+        *out = (mem_read32(m, addr) & ~0x00070000u) | 0x00030000u;
         return 1;
     }
     if (addr >= TIM2_BASE && addr < TIM2_BASE + 0x70) {
@@ -760,14 +766,14 @@ static int32_t float_to_sai(float x)
         x = 1.f;
     if (x < -1.f)
         x = -1.f;
-    int32_t s = (int32_t)(x * 8388607.f);
-    return s << 8;
+    /* RX words are 24-bit two's complement in the low bits for s242f. */
+    return ((int32_t)(x * 8388607.f)) & 0xFFFFFF;
 }
 
 static float sai_to_float(int32_t word)
 {
-    int32_t s = word >> 8;
-    return (float)s / 8388607.f;
+    /* TX words are f2s24 results, already sign-extended to 32 bits. */
+    return (float)word / 8388607.f;
 }
 
 static void fill_audio_rx(KfMachine *m, uint32_t offset, int words)
@@ -781,7 +787,7 @@ static void fill_audio_rx(KfMachine *m, uint32_t offset, int words)
         for (int i = 0; i < words; i++) {
             double sample = 0.2 * 8388607.0 *
                             sin(2.0 * 3.141592653589793 * (t * words + i) / 48.0);
-            payload[i] = ((int32_t)sample) << 8;
+            payload[i] = ((int32_t)sample) & 0xFFFFFF;
         }
     }
     uc_mem_write(m->mu, AUDIO_RX_ADDR + offset * 4u, payload, (size_t)words * 4u);
@@ -886,6 +892,7 @@ KfMachine *kf_create(void)
         {SPI1_BASE, SPI1_BASE + 0x400u},
         {DMA1_BASE, DMA1_BASE + 0x400u},
         {ADC1_BASE, ADC1_BASE + 0x400u},
+        {SAI1_BASE, SAI1_BASE + 0x400u},
         {USB_HS_BASE, USB_HS_BASE + 0x2000u},
         {USB_FS_BASE, USB_FS_BASE + 0x2000u},
         {RNG_BASE, RNG_BASE + 0x100u},
@@ -1019,17 +1026,29 @@ int kf_run_slice(KfMachine *m, int slice_insns)
     return 0;
 }
 
+static int boot_ready_full(KfMachine *m)
+{
+    return m->audio_callbacks >= 8 && m->spi1_bytes > 200000 && kf_fb_nonzero(m) > 1000;
+}
+
+static int boot_reached_init(KfMachine *m)
+{
+    /* hw.Init() always talks to the TFT on SPI1 and the rings on SPI3. */
+    return (m->spi1_bytes > 0 && m->spi3_bytes > 0) || m->audio_callbacks > 0
+           || kf_fb_nonzero(m) > 100;
+}
+
 int kf_boot(KfMachine *m)
 {
     for (int i = 0; i < 4000; i++) {
         if (kf_run_slice(m, SLICE_INSNS) != 0)
             return -1;
-        if (m->audio_callbacks >= 8 && m->spi1_bytes > 200000 && kf_fb_nonzero(m) > 1000) {
+        if (boot_ready_full(m)) {
             m->booted = 1;
             return 0;
         }
     }
-    if (m->audio_callbacks > 0 && kf_fb_nonzero(m) > 100) {
+    if (boot_reached_init(m)) {
         m->booted = 1;
         return 0;
     }

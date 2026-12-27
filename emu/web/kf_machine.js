@@ -24,6 +24,7 @@ const SPI3_BASE = 0x40003c00;
 const TIM2_BASE = 0x40000000;
 const DMA1_BASE = 0x40020000;
 const ADC1_BASE = 0x40022000;
+const SAI1_BASE = 0x40015800;
 const USB_HS_BASE = 0x40040000;
 const USB_FS_BASE = 0x40080000;
 const RNG_BASE = 0x48021800;
@@ -188,6 +189,7 @@ export class KfMachine {
       [SPI1_BASE, SPI1_BASE + 0x400],
       [DMA1_BASE, DMA1_BASE + 0x400],
       [ADC1_BASE, ADC1_BASE + 0x400],
+      [SAI1_BASE, SAI1_BASE + 0x400],
       [USB_HS_BASE, USB_HS_BASE + 0x2000],
       [USB_FS_BASE, USB_FS_BASE + 0x2000],
       [RNG_BASE, RNG_BASE + 0x100],
@@ -352,6 +354,9 @@ export class KfMachine {
       return idr >>> 0;
     }
     if (addr === SPI1_BASE + SPI_SR || addr === SPI3_BASE + SPI_SR) return (1 << 1) | (1 << 3) | (1 << 4);
+    if (addr === SAI1_BASE + 0x18 || addr === SAI1_BASE + 0x38) {
+      return ((this.read32(addr) & ~0x00070000) | 0x00030000) >>> 0;
+    }
     if (addr >= TIM2_BASE && addr < TIM2_BASE + 0x70) {
       if (addr === TIM2_BASE + 0x24) {
         this.tim2Cnt = (this.tim2Cnt + 1000) >>> 0;
@@ -736,13 +741,13 @@ export class KfMachine {
         let x = this.hostIn[i] || 0;
         if (x > 1) x = 1;
         if (x < -1) x = -1;
-        view.setInt32(i * 4, (x * 8388607) << 8, true);
+        view.setInt32(i * 4, (x * 8388607) & 0xffffff, true);
       }
     } else {
       const t = this.audioCallbacks;
       for (let i = 0; i < words; i++) {
         const sample = Math.trunc(0.2 * 8388607 * Math.sin(2 * Math.PI * (t * words + i) / 48));
-        view.setInt32(i * 4, sample << 8, true);
+        view.setInt32(i * 4, sample & 0xffffff, true);
       }
     }
     this.mu.mem_write(AUDIO_RX_ADDR + offset * 4, payload);
@@ -751,7 +756,7 @@ export class KfMachine {
   captureAudioTx(offset, words) {
     const raw = this.mu.mem_read(AUDIO_TX_ADDR + offset * 4, words * 4);
     const view = new DataView(raw.buffer, raw.byteOffset, raw.byteLength);
-    for (let i = 0; i < words; i++) this.hostOut[i] = (view.getInt32(i * 4, true) >> 8) / 8388607;
+    for (let i = 0; i < words; i++) this.hostOut[i] = view.getInt32(i * 4, true) / 8388607;
   }
 
   serviceAudio() {
@@ -824,7 +829,7 @@ export class KfMachine {
         return;
       }
     }
-    if (this.audioCallbacks > 0 && this.fbNonzero() > 100) {
+    if ((this.spi1Bytes > 0 && this.spi3Bytes > 0) || this.audioCallbacks > 0 || this.fbNonzero() > 100) {
       this.booted = true;
       return;
     }

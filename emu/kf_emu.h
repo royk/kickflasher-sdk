@@ -27,7 +27,7 @@ void kf_set_knob(KfMachine *m, int index, float value);
 void kf_set_button(KfMachine *m, int index, int pressed);
 void kf_set_footswitch(KfMachine *m, int index, int pressed);
 
-/* Run boot firmware until audio DMA is live and the TFT has drawn. */
+/* Run boot firmware until audio+TFT are live, or hw.Init() SPI traffic appears. */
 int kf_boot(KfMachine *m);
 
 /*

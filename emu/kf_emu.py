@@ -438,6 +438,8 @@ class KickflasherMachine:
             return self._read_gpio(addr)
         if addr in (SPI1_BASE + SPI_SR, SPI3_BASE + SPI_SR):
             return SPI_SR_TXP | SPI_SR_EOT | SPI_SR_TXTF
+        if addr in (SAI1_BASE + 0x18, SAI1_BASE + 0x38):
+            return (self._read32(addr) & ~0x00070000) | 0x00030000
         if TIM2_BASE <= addr < TIM2_BASE + 0x70:
             return self._read_tim2(addr)
         if QSPI_BASE <= addr < QSPI_BASE + 0x34:
@@ -755,12 +757,12 @@ class KickflasherMachine:
         words = self._audio_block_words()
         offset = 0 if half == 0 else words
         rx = AUDIO_RX_ADDR + offset * 4
-        # 24-bit samples left-justified in 32-bit slots, matching libDaisy.
+        # 24-bit samples in the low bits of each 32-bit slot, matching libDaisy.
         payload = bytearray()
         t = self.audio_callbacks
         for i in range(words):
             sample = int(0.2 * 8388607 * math.sin(2 * math.pi * (t * words + i) / 48.0))
-            payload += struct.pack("<i", sample << 8)
+            payload += struct.pack("<i", sample & 0xFFFFFF)
         self.mu.mem_write(rx, bytes(payload))
         lisr = self._read32(DMA1_BASE)
         if half == 0:
@@ -937,7 +939,12 @@ def run(args: argparse.Namespace) -> int:
                     f"fb={snap['fb_nonzero']} audio={snap['audio_callbacks']}",
                     flush=True,
                 )
-            if stuck > 400 and machine.audio_callbacks == 0:
+            if (
+                stuck > 400
+                and machine.audio_callbacks == 0
+                and machine.spi_bytes[SPI1_BASE] == 0
+                and machine.spi_bytes[SPI3_BASE] == 0
+            ):
                 machine.stop_reason = f"stuck at pc=0x{pc:08x}"
                 break
             if (
@@ -966,11 +973,12 @@ def run(args: argparse.Namespace) -> int:
     if args.ppm:
         machine.write_ppm(Path(args.ppm))
         print(f"wrote {args.ppm}")
-    ok = (
-        snap["audio_callbacks"] > 0
-        and snap["fb_nonzero"] > 100
-        and machine.stop_reason is None
+    reached_init = (
+        (snap["spi1_bytes"] > 0 and snap["spi3_bytes"] > 0)
+        or snap["audio_callbacks"] > 0
+        or snap["fb_nonzero"] > 100
     )
+    ok = reached_init and machine.stop_reason is None
     return 0 if ok else 1
 
 

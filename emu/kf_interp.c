@@ -51,6 +51,7 @@
 #define TIM2_BASE 0x40000000u
 #define DMA1_BASE 0x40020000u
 #define ADC1_BASE 0x40022000u
+#define SAI1_BASE 0x40015800u
 #define USB_HS_BASE 0x40040000u
 #define USB_FS_BASE 0x40080000u
 #define RNG_BASE 0x48021800u
@@ -385,6 +386,10 @@ static int mmio_read(KfInterp *m, uint32_t addr, uint32_t *out)
         *out = SPI_SR_TXP | SPI_SR_EOT | SPI_SR_TXTF;
         return 1;
     }
+    if (addr == SAI1_BASE + 0x18u || addr == SAI1_BASE + 0x38u) {
+        *out = (mem_read32(m, addr) & ~0x00070000u) | 0x00030000u;
+        return 1;
+    }
     if (addr >= TIM2_BASE && addr < TIM2_BASE + 0x70) {
         if (addr == TIM2_BASE + 0x24) {
             m->tim2_cnt = (m->tim2_cnt + 1000u) & 0xFFFFFFFFu;
@@ -671,14 +676,12 @@ static int32_t float_to_sai(float x)
         x = 1.f;
     if (x < -1.f)
         x = -1.f;
-    int32_t s = (int32_t)(x * 8388607.f);
-    return s << 8;
+    return ((int32_t)(x * 8388607.f)) & 0xFFFFFF;
 }
 
 static float sai_to_float(int32_t word)
 {
-    int32_t s = word >> 8;
-    return (float)s / 8388607.f;
+    return (float)word / 8388607.f;
 }
 
 static void fill_audio_rx(KfInterp *m, uint32_t offset, int words)
@@ -692,7 +695,7 @@ static void fill_audio_rx(KfInterp *m, uint32_t offset, int words)
         for (int i = 0; i < words; i++) {
             double sample = 0.2 * 8388607.0 *
                             sin(2.0 * 3.141592653589793 * (t * words + i) / 48.0);
-            payload[i] = ((int32_t)sample) << 8;
+            payload[i] = ((int32_t)sample) & 0xFFFFFF;
         }
     }
     for (int i = 0; i < words; i++)
@@ -777,6 +780,8 @@ void kfi_destroy(KfInterp *m)
 {
     if (!m)
         return;
+    /* Compiled blocks hold pointers into this machine's RAM. */
+    kf_jit_reset();
     for (int i = 0; i < m->ram_count; i++)
         free(m->ram[i].buf);
     free(m);
@@ -981,17 +986,28 @@ int kfi_fb_nonzero(KfInterp *m)
     return n;
 }
 
+static int boot_ready_full(KfInterp *m)
+{
+    return m->audio_callbacks >= 8 && m->spi1_bytes > 200000 && kfi_fb_nonzero(m) > 1000;
+}
+
+static int boot_reached_init(KfInterp *m)
+{
+    return (m->spi1_bytes > 0 && m->spi3_bytes > 0) || m->audio_callbacks > 0
+           || kfi_fb_nonzero(m) > 100;
+}
+
 int kfi_boot(KfInterp *m)
 {
     for (int i = 0; i < 4000; i++) {
         if (kfi_run_slice(m, SLICE_INSNS) != 0)
             return -1;
-        if (m->audio_callbacks >= 8 && m->spi1_bytes > 200000 && kfi_fb_nonzero(m) > 1000) {
+        if (boot_ready_full(m)) {
             m->booted = 1;
             return 0;
         }
     }
-    if (m->audio_callbacks > 0 && kfi_fb_nonzero(m) > 100) {
+    if (boot_reached_init(m)) {
         m->booted = 1;
         return 0;
     }

@@ -45,7 +45,8 @@ void Tft::Init()
     spi_cfg.clock_polarity       = SpiHandle::Config::ClockPolarity::LOW;
     spi_cfg.clock_phase          = SpiHandle::Config::ClockPhase::ONE_EDGE;
     spi_cfg.nss                  = SpiHandle::Config::NSS::SOFT;
-    spi_cfg.baud_prescaler       = SpiHandle::Config::BaudPrescaler::PS_4;
+    // PLL2P is 25 MHz on Daisy Seed. PS_2 is 12.5 MHz.
+    spi_cfg.baud_prescaler       = SpiHandle::Config::BaudPrescaler::PS_2;
     spi_cfg.pin_config.sclk      = pin_tft_sck;
     spi_cfg.pin_config.mosi      = pin_tft_mosi;
     spi_cfg.pin_config.miso      = Pin();
@@ -220,21 +221,50 @@ void Tft::WriteString(int         x,
 
 void Tft::Update()
 {
-    SetWindow(0, 0, kTftWidth - 1, kTftHeight - 1);
+    UpdateRect(0, 0, kTftWidth, kTftHeight);
+}
+
+void Tft::UpdateRect(int x, int y, int w, int h)
+{
+    if(w <= 0 || h <= 0)
+        return;
+    if(x < 0)
+    {
+        w += x;
+        x = 0;
+    }
+    if(y < 0)
+    {
+        h += y;
+        y = 0;
+    }
+    if(x >= kTftWidth || y >= kTftHeight)
+        return;
+    if(x + w > kTftWidth)
+        w = kTftWidth - x;
+    if(y + h > kTftHeight)
+        h = kTftHeight - y;
+    if(w <= 0 || h <= 0)
+        return;
+
+    SetWindow(static_cast<uint16_t>(x),
+              static_cast<uint16_t>(y),
+              static_cast<uint16_t>(x + w - 1),
+              static_cast<uint16_t>(y + h - 1));
     SendCommand(kRamWr);
 
     uint8_t line[kTftWidth * 2];
     dc_.Write(true);
     cs_.Write(false);
-    for(int y = 0; y < kTftHeight; y++)
+    for(int row = 0; row < h; row++)
     {
-        const Color565* src = &framebuffer_[y * kTftWidth];
-        for(int x = 0; x < kTftWidth; x++)
+        const Color565* src = &framebuffer_[(y + row) * kTftWidth + x];
+        for(int col = 0; col < w; col++)
         {
-            line[x * 2]     = static_cast<uint8_t>(src[x] >> 8);
-            line[x * 2 + 1] = static_cast<uint8_t>(src[x] & 0xFF);
+            line[col * 2]     = static_cast<uint8_t>(src[col] >> 8);
+            line[col * 2 + 1] = static_cast<uint8_t>(src[col] & 0xFF);
         }
-        spi_.BlockingTransmit(line, sizeof(line), 50);
+        spi_.BlockingTransmit(line, static_cast<size_t>(w * 2), 50);
     }
     cs_.Write(true);
 }

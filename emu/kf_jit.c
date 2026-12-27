@@ -2550,6 +2550,17 @@ int kf_jit_blocks_chained(void) { return g_chained; }
 int kf_jit_interp_insns(void) { return g_interp_insns; }
 int kf_jit_compiled_insns(void) { return g_jit_insns; }
 
+void kf_jit_reset(void)
+{
+    memset(g_blocks, 0, sizeof(g_blocks));
+    g_compiled = 0;
+    g_executed = 0;
+    g_chained = 0;
+    g_interp_insns = 0;
+    g_jit_insns = 0;
+    kf_jit_reset_interp_profile();
+}
+
 void kf_jit_reset_interp_profile(void)
 {
     memset(g_ipc_pc, 0, sizeof(g_ipc_pc));

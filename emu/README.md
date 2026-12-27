@@ -22,8 +22,9 @@ make -C emu
 emu/.venv/bin/python emu/kf_emu.py --ppm /tmp/kickflasher-fb.ppm
 ```
 
-A successful run boots the stock firmware, draws the Drive screen into the
-SDRAM framebuffer, and executes audio callbacks. `--ppm` writes that
+A successful run boots the firmware until `hw.Init()` has talked to the
+TFT and rings, or until audio callbacks and a drawn framebuffer appear.
+Stock firmware still draws the Drive screen. `--ppm` writes that
 framebuffer as a 320x240 image.
 
 ## Native core
@@ -37,12 +38,17 @@ and LED state.
 make -C emu
 emu/kf_emu_native --elf firmware/build/Kickflasher.elf --ppm /tmp/kf-native.ppm --bench 500 --host-audio
 emu/kf_emu_native --bin firmware/build/Kickflasher.bin --bench 200
+emu/kf_emu_native --elf firmware/build/Kickflasher.elf --tone 220 --wav-out /tmp/kf.wav --knob 1 0.5 --button 2
 emu/.venv/bin/python emu/compare.py
 ```
 
 `compare.py` boots the same image on the Python oracle and the native core
 and checks audio callback count, framebuffer occupancy, `effect_index`, and
 SPI1 byte count.
+
+`--knob n value`, `--button n`, and `--footswitch n` use 1-based indices
+and are applied before boot. `--tone hz`, `--wav-in file`, and
+`--wav-out file` feed host audio. `--wav-in` accepts 16-bit PCM WAV.
 
 On this machine, stock firmware after boot measured about 1.09x real time
 when each host audio block waited for the next firmware callback, and about
@@ -64,10 +70,12 @@ python3 -m http.server 8777
 Open `http://127.0.0.1:8777/emu/web/`. The page boots stock
 `firmware/build/Kickflasher.bin`, draws the firmware framebuffer, and sends
 knob, button, and footswitch changes into the core. A `.bin` or `.elf` can
-be dropped on the page. The firmware samples buttons once per UI frame, so
-the page keeps a clicked button down until the firmware has sampled it.
-Holding Next FX switches the firmware from Drive to Tremolo, and moving a
-knob updates the parameter on the screen.
+be dropped on the page. A full emulated screen refresh makes the firmware
+UI loop slow, so the page keeps a clicked button down for about two seconds.
+Input defaults
+to a 220 Hz tone; the page can also feed silence, a WAV file, or the
+microphone. On stock firmware, Button 2 switches Drive to Tremolo, and
+moving a knob updates the parameter on the screen.
 
 Node measurement of the JIT, settled on the Drive screen:
 

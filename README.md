@@ -45,10 +45,17 @@ git submodule update --init --recursive
 
 ## Toolchain
 
-Install the Daisy / STM32 ARM toolchain so `arm-none-eabi-g++` is on your
-`PATH`, plus `make`. Then:
+Install an ARM bare-metal toolchain so `arm-none-eabi-g++` is on your
+`PATH`, plus `make`. On macOS with Homebrew:
 
 ```
+brew install --cask gcc-arm-embedded
+```
+
+Confirm the compiler, then build:
+
+```
+arm-none-eabi-g++ --version
 make
 ```
 
@@ -65,6 +72,24 @@ Flash with the Daisy bootloader:
 
 ```
 make -C examples/Passthrough program-dfu
+```
+
+Firmware can also live outside this clone. Point `KICKFLASHER_SDK_DIR` at
+the SDK and use the same Makefile as the examples:
+
+```
+TARGET = MyFirmware
+CPP_SOURCES = main.cpp
+KICKFLASHER_SDK_DIR ?= /path/to/kickflasher-sdk
+include $(KICKFLASHER_SDK_DIR)/sdk.mk
+SYSTEM_FILES_DIR = $(LIBDAISY_DIR)/core
+include $(SYSTEM_FILES_DIR)/Makefile
+```
+
+```
+make -C libDaisy
+make -C DaisySP
+make -C /path/to/my-firmware
 ```
 
 The default link is internal flash (128 KB on the STM32H750). Larger
@@ -116,6 +141,12 @@ int main(void)
 {
     hw.Init();
     hw.StartAdc();
+
+    hw.display.Fill(Rgb565(8, 10, 12));
+    hw.display.WriteString(12, 12, "Kickflasher", Font_11x18,
+                           Rgb565(232, 156, 48), Rgb565(8, 10, 12));
+    hw.display.Update();
+
     hw.StartAudio(AudioCallback);
 
     while(1)
@@ -124,15 +155,19 @@ int main(void)
         float mix = hw.knob1.Value();
         (void)mix;
         hw.midi.Listen();
+        hw.DelayMs(1);
     }
 }
 ```
 
 `Init()` brings up the Seed, knobs, buttons, footswitches, TFT, rings, and
 USB MIDI. Call `StartAdc()` before reading knobs. Call `ProcessAllControls()`
-from the main loop. Draw to `hw.display` and push with `hw.display.Update()`.
-Set ring colors, then `hw.UpdateLeds()`. Keep both of those out of the audio
-callback.
+from the main loop, about once per millisecond, so switch debounce can see
+eight 1 kHz samples. A full `display.Update()` blocks that loop; push a
+changed region with `hw.display.UpdateRect()`. Draw to `hw.display` and
+keep `Update()`, `UpdateRect()`, and `UpdateLeds()` out of the audio
+callback. Knob filters are initialized at the audio callback rate, so
+`ProcessAnalogControls()` may also run from that callback.
 
 ## Board API
 

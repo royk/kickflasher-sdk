@@ -48,8 +48,11 @@ class Tft
                      Color565    fg,
                      Color565    bg);
 
-    /** Push the framebuffer to the panel over SPI. */
+    /** Push the whole framebuffer to the panel over SPI. */
     void Update();
+
+    /** Push one rectangle of the framebuffer. Clipped to the panel. */
+    void UpdateRect(int x, int y, int w, int h);
 
     Color565* Framebuffer() { return framebuffer_; }
 

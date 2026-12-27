@@ -1,9 +1,10 @@
 /* Runs the Kickflasher WASM core off the page thread. */
 
-import createKfModule from "./kf_emu.js?v=knob1";
+import createKfModule from "./kf_emu.js?v=boot3";
 
 const FRAMES = 48;
 const BLOCK = FRAMES * 2;
+const SAMPLE_RATE = 48000;
 
 let Module = null;
 let machine = 0;
@@ -14,6 +15,12 @@ let outPtr = 0;
 let lastFrame = 0;
 let lastAudio = 0;
 let lastWall = 0;
+let inputMode = "tone";
+let toneHz = 220;
+let tonePhase = 0;
+let wavSamples = null;
+let wavOffset = 0;
+let micQueue = [];
 
 const pump = new MessageChannel();
 pump.port1.onmessage = () => loop();
@@ -52,6 +59,36 @@ function ensureBuffers() {
   outPtr = Module._malloc(BLOCK * 4);
 }
 
+function fillInput() {
+  const dest = Module.HEAPF32.subarray(inPtr >>> 2, (inPtr >>> 2) + BLOCK);
+  dest.fill(0);
+  if (inputMode === "tone") {
+    const step = 2 * Math.PI * toneHz / SAMPLE_RATE;
+    for (let i = 0; i < FRAMES; i++) {
+      const sample = 0.2 * Math.sin(tonePhase);
+      dest[i * 2] = sample;
+      dest[i * 2 + 1] = sample;
+      tonePhase += step;
+    }
+  } else if (inputMode === "wav" && wavSamples) {
+    for (let i = 0; i < BLOCK; i++) {
+      dest[i] = wavSamples[wavOffset] || 0;
+      wavOffset++;
+      if (wavOffset >= wavSamples.length) wavOffset = 0;
+    }
+  } else if (inputMode === "mic") {
+    let written = 0;
+    while (written < BLOCK && micQueue.length) {
+      const chunk = micQueue[0];
+      const take = Math.min(BLOCK - written, chunk.length);
+      dest.set(chunk.subarray(0, take), written);
+      written += take;
+      if (take === chunk.length) micQueue.shift();
+      else micQueue[0] = chunk.subarray(take);
+    }
+  }
+}
+
 async function boot(bytes) {
   if (!Module) Module = await createKfModule();
   if (machine) {
@@ -84,19 +121,26 @@ async function boot(bytes) {
 function loop() {
   if (!running || !machine) return;
   ensureBuffers();
-  Module.HEAPF32.fill(0, inPtr >>> 2, (inPtr >>> 2) + BLOCK);
 
   const t0 = performance.now();
   let blocks = 0;
+  const hasAudio = Module._kf_audio_callbacks(machine) > 0;
   while (blocks < 32 && performance.now() - t0 < 8) {
-    if (Module._kf_run_audio_block(machine, inPtr, outPtr, FRAMES) !== 0) {
+    if (hasAudio) {
+      fillInput();
+      if (Module._kf_run_audio_block(machine, inPtr, outPtr, FRAMES) !== 0) {
+        running = false;
+        self.postMessage({ type: "error", text: stopReason() });
+        return;
+      }
+      if (audioOn) {
+        const samples = Module.HEAPF32.slice(outPtr >>> 2, (outPtr >>> 2) + BLOCK);
+        self.postMessage({ type: "audio", samples }, [samples.buffer]);
+      }
+    } else if (Module._kf_run_idle(machine, 1000) !== 0) {
       running = false;
       self.postMessage({ type: "error", text: stopReason() });
       return;
-    }
-    if (audioOn) {
-      const samples = Module.HEAPF32.slice(outPtr >>> 2, (outPtr >>> 2) + BLOCK);
-      self.postMessage({ type: "audio", samples }, [samples.buffer]);
     }
     blocks++;
   }
@@ -135,6 +179,17 @@ self.onmessage = async (event) => {
       Module._kf_set_footswitch(machine, msg.index, msg.pressed ? 1 : 0);
     } else if (msg.type === "audio") {
       audioOn = !!msg.on;
+    } else if (msg.type === "input") {
+      inputMode = msg.mode || "silence";
+      if (msg.toneHz) toneHz = msg.toneHz;
+    } else if (msg.type === "wav") {
+      wavSamples = new Float32Array(msg.samples);
+      wavOffset = 0;
+      inputMode = "wav";
+    } else if (msg.type === "mic") {
+      micQueue.push(new Float32Array(msg.samples));
+      if (micQueue.length > 32) micQueue.splice(0, micQueue.length - 32);
+      inputMode = "mic";
     }
   } catch (err) {
     running = false;
