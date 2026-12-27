@@ -6,6 +6,9 @@
 #include <stdio.h>
 #include <string.h>
 
+/* VMLA rounds after the multiplication; only VFMA is fused. */
+#pragma STDC FP_CONTRACT OFF
+
 static void vfp_fault(KfCpu *cpu, const char *msg)
 {
     cpu->fault = 1;
@@ -138,6 +141,21 @@ static void vcmp_f64(KfCpu *cpu, double a, double b)
         set_fpscr_nzcv(cpu, 0, 0, 1, 0);
 }
 
+/* Float to integer the way the FPU does it: towards zero, NaN is 0, and
+ * values outside the range stop at its ends. */
+static uint32_t to_int(double v, int bits, int unsign)
+{
+    double top = unsign ? ldexp(1.0, bits) - 1.0 : ldexp(1.0, bits - 1) - 1.0;
+    double bottom = unsign ? 0.0 : -ldexp(1.0, bits - 1);
+    if (v != v)
+        return 0;
+    if (v >= top)
+        v = top;
+    if (v <= bottom)
+        v = bottom;
+    return unsign ? (uint32_t)v : (uint32_t)(int32_t)v;
+}
+
 static int vsel_passed(const KfCpu *cpu, int cc)
 {
     int z = (cpu->xpsr & 0x40000000u) != 0;
@@ -152,8 +170,25 @@ static int vsel_passed(const KfCpu *cpu, int cc)
     return !z && n == v;
 }
 
+/* A quiet NaN loses to a number in VMAXNM and VMINNM. A signalling one does not. */
+static int signals_f32(float v)
+{
+    uint32_t bits;
+    memcpy(&bits, &v, 4);
+    return v != v && !(bits & 0x00400000u);
+}
+
+static int signals_f64(double v)
+{
+    uint64_t bits;
+    memcpy(&bits, &v, 8);
+    return v != v && !(bits & 0x0008000000000000ull);
+}
+
 static float vmaxnm_f32(float a, float b)
 {
+    if (signals_f32(a) || signals_f32(b))
+        return (float)NAN;
     if (isnan(a) && isnan(b))
         return a;
     if (isnan(a))
@@ -169,6 +204,8 @@ static float vmaxnm_f32(float a, float b)
 
 static float vminnm_f32(float a, float b)
 {
+    if (signals_f32(a) || signals_f32(b))
+        return (float)NAN;
     if (isnan(a) && isnan(b))
         return a;
     if (isnan(a))
@@ -184,6 +221,8 @@ static float vminnm_f32(float a, float b)
 
 static double vmaxnm_f64(double a, double b)
 {
+    if (signals_f64(a) || signals_f64(b))
+        return (double)NAN;
     if (isnan(a) && isnan(b))
         return a;
     if (isnan(a))
@@ -199,6 +238,8 @@ static double vmaxnm_f64(double a, double b)
 
 static double vminnm_f64(double a, double b)
 {
+    if (signals_f64(a) || signals_f64(b))
+        return (double)NAN;
     if (isnan(a) && isnan(b))
         return a;
     if (isnan(a))
@@ -474,41 +515,37 @@ static int exec_vfp_dp(KfCpu *cpu, uint32_t insn, uint32_t pc)
                 sput(cpu, (vd << 1) | dbit, (float)dget(cpu, dm));
             else
                 dput(cpu, dd, (double)sget(cpu, sm));
-        } else if (opc2 == 0x8 && opc3 == 3) { /* VCVT float from int, opc2 distinguishes */
-            if (sz) dput(cpu, dd, (double)(int32_t)sreg(cpu, (vm << 1) | m));
-            else sput(cpu, sd, (float)(int32_t)sreg(cpu, sm));
-        } else if ((opc2 == 0xC || opc2 == 0xD) && opc3 == 3) { /* VCVT to int */
-            int round_zero = opc2 == 0xD;
-            int unsign = (hw1 >> 7) & 1; /* not always; check later */
-            (void)unsign;
-            (void)round_zero;
-            if (sz) {
-                double v = dget(cpu, dm);
-                set_sreg(cpu, (vd << 1) | dbit, (uint32_t)(int32_t)v);
-            } else {
-                float v = sget(cpu, sm);
-                set_sreg(cpu, sd, (uint32_t)(int32_t)v);
-            }
-        } else if (opc2 == 0x8 && opc3 == 1) {
-            /* VCVT unsigned/signed from int: eeb8 */
-            if (sz) dput(cpu, dd, (double)(int32_t)sreg(cpu, sm));
-            else sput(cpu, sd, (float)(int32_t)sreg(cpu, sm));
+        } else if (opc2 == 0x8 && (opc3 & 1)) { /* VCVT from an integer in a single register */
+            uint32_t raw = sreg(cpu, (vm << 1) | m);
+            int is_signed = opc3 == 3;
+            if (sz) dput(cpu, dd, is_signed ? (double)(int32_t)raw : (double)raw);
+            else sput(cpu, sd, is_signed ? (float)(int32_t)raw : (float)raw);
+        } else if ((opc2 == 0xC || opc2 == 0xD) && opc3 == 3) { /* VCVT to an integer, towards zero */
+            double v = sz ? dget(cpu, dm) : (double)sget(cpu, sm);
+            set_sreg(cpu, (vd << 1) | dbit, to_int(v, 32, opc2 == 0xC));
         } else if ((opc2 & 0xAu) == 0xAu && (opc3 & 1u)) {
-            /* VCVT between floating-point and fixed-point. */
-            int fbits = (16 - (int)(hw2 & 0xFu)) * 2 - (int)((hw2 >> 5) & 1u);
+            /* VCVT between floating-point and fixed-point, in place. */
+            int size = (hw2 & 0x80u) ? 32 : 16;
+            int fbits = size - (int)(((hw2 & 0xFu) << 1) | ((hw2 >> 5) & 1u));
             int to_fixed = (opc2 & 0x4u) != 0;
             int unsign = (opc2 & 0x1u) != 0;
-            int sdm = sd;
-            double scale = (double)(1u << fbits);
+            uint32_t raw = sz ? (uint32_t)cpu->d[dd] : sreg(cpu, sd);
             if (!to_fixed) {
-                uint32_t raw = sreg(cpu, sdm);
-                double value = unsign ? (double)raw : (double)(int32_t)raw;
-                sput(cpu, sdm, (float)(value / scale));
+                double value;
+                if (size == 16)
+                    value = unsign ? (double)(uint16_t)raw : (double)(int16_t)raw;
+                else
+                    value = unsign ? (double)raw : (double)(int32_t)raw;
+                value = ldexp(value, -fbits);
+                if (sz) dput(cpu, dd, value);
+                else sput(cpu, sd, (float)value);
             } else {
-                double value = (double)sget(cpu, sdm) * scale;
-                if (value > 2147483647.0) value = 2147483647.0;
-                if (value < -2147483648.0) value = -2147483648.0;
-                set_sreg(cpu, sdm, (uint32_t)(int32_t)value);
+                double value = sz ? dget(cpu, dd) : (double)sget(cpu, sd);
+                raw = to_int(ldexp(value, fbits), size, unsign);
+                if (sz) /* sign- or zero-extended to the whole register */
+                    cpu->d[dd] = unsign ? (uint64_t)raw : (uint64_t)(int64_t)(int32_t)raw;
+                else
+                    set_sreg(cpu, sd, raw);
             }
         } else {
             char buf[64];
@@ -527,7 +564,7 @@ static int exec_vfp_dp(KfCpu *cpu, uint32_t insn, uint32_t pc)
             double b = dget(cpu, dm);
             double r = 0;
             if (opc1 == 0x0) r = op ? dget(cpu, dd) - a * b : dget(cpu, dd) + a * b;
-            else if (opc1 == 0x1) r = op ? -(dget(cpu, dd) - a * b) : -(dget(cpu, dd) + a * b);
+            else if (opc1 == 0x1) r = op ? -dget(cpu, dd) - a * b : -dget(cpu, dd) + a * b;
             else if (opc1 == 0x2) r = op ? -(a * b) : (a * b);
             else if (opc1 == 0x3) r = op ? (a - b) : (a + b);
             else if (opc1 == 0x8 || opc1 == 0xC) r = a / b;
@@ -545,7 +582,7 @@ static int exec_vfp_dp(KfCpu *cpu, uint32_t insn, uint32_t pc)
             float b = sget(cpu, sm);
             float r = 0;
             if (opc1 == 0x0) r = op ? sget(cpu, sd) - a * b : sget(cpu, sd) + a * b;
-            else if (opc1 == 0x1) r = op ? -(sget(cpu, sd) - a * b) : -(sget(cpu, sd) + a * b);
+            else if (opc1 == 0x1) r = op ? -sget(cpu, sd) - a * b : -sget(cpu, sd) + a * b;
             else if (opc1 == 0x2) r = op ? -(a * b) : (a * b);
             else if (opc1 == 0x3) r = op ? (a - b) : (a + b);
             else if (opc1 == 0x8 || opc1 == 0xC) r = a / b;

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Fast stock-firmware checks after an SDK or emulator change.
+# Fast instruction and stock-firmware checks after an SDK or emulator change.
 set -eu
 ROOT=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
 cd "$ROOT"
@@ -13,7 +13,29 @@ elif [ firmware/main.cpp -nt firmware/build/Kickflasher.elf ]; then
     echo "warning: firmware/main.cpp is newer than the existing ELF; install arm-none-eabi-g++ to rebuild" >&2
 fi
 
-make -C emu kf_check
+# A Wasm module built from older sources would hide a new bug, or an old one.
+fresh() { # name in web/, name for sources.sh, build script
+    [ "$(cat "emu/web/$1.sources" 2>/dev/null)" = "$(emu/wasm/sources.sh "$2")" ] && return 0
+    if ! command -v emcc >/dev/null 2>&1; then
+        echo "FAIL stale: emu/web/$1.js is older than its sources; install Emscripten and run emu/wasm/$3" >&2
+        return 1
+    fi
+    echo "emu/web/$1.js is older than its sources, rebuilding"
+    "emu/wasm/$3"
+}
+fresh kf_jit jit build_jit.sh
+if [ -f emu/web/kf_emu.js ]; then
+    fresh kf_emu panel build_jit_panel.sh
+fi
+
+make -C emu kf_check kf_insn_check
+
+# Every instruction form: Unicorn checks the interpreter, and the interpreter
+# checks the Wasm JIT.
+emu/kf_insn_check
+if command -v node >/dev/null 2>&1; then
+    node emu/web/kf_jit.js --insn-check
+fi
 
 WASM_FLAG=
 if command -v node >/dev/null 2>&1 && [ -f emu/web/kf_jit.js ] && [ -f emu/web/kf_jit.wasm ]; then

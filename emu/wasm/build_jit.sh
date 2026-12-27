@@ -15,3 +15,4 @@ emcc -O2 -std=c11 -DKF_WASM_JIT -I"$ROOT/emu" \
     -s ALLOW_MEMORY_GROWTH=0 \
     -s ALLOW_TABLE_GROWTH=1 \
     -s ENVIRONMENT=node
+"$ROOT/emu/wasm/sources.sh" jit > "$OUT/kf_jit.sources"

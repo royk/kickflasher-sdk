@@ -18,3 +18,4 @@ emcc -O2 -std=c11 -DKF_WASM_JIT -I"$ROOT/emu" \
     -s ALLOW_TABLE_GROWTH=1 \
     -s ENVIRONMENT=web,worker,node \
     -s FILESYSTEM=0
+"$ROOT/emu/wasm/sources.sh" panel > "$OUT/kf_emu.sources"

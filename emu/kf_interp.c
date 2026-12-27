@@ -804,8 +804,10 @@ void kfi_destroy(KfInterp *m)
 {
     if (!m)
         return;
+#ifdef KF_WASM_JIT
     /* Compiled blocks hold pointers into this machine's RAM. */
     kf_jit_reset();
+#endif
     for (int i = 0; i < m->ram_count; i++)
         free(m->ram[i].buf);
     free(m);

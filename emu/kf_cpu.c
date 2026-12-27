@@ -173,11 +173,7 @@ static uint32_t shift_c(uint32_t value, int type, int amount, int carry_in, int 
         }
         *carry_out = (value >> 31) & 1u;
         return (value & 0x80000000u) ? 0xFFFFFFFFu : 0;
-    default: /* ROR / RRX */
-        if (type == 3 && amount == 0) {
-            *carry_out = value & 1u;
-            return ((uint32_t)carry_in << 31) | (value >> 1);
-        }
+    default: /* ROR */
         amount &= 31;
         if (amount == 0) {
             *carry_out = (value >> 31) & 1u;
@@ -1147,7 +1143,13 @@ static int exec_dataproc_reg(KfCpu *cpu, uint32_t insn, uint32_t pc)
     int type, amount;
     decode_imm_shift(insn, &type, &amount);
     int carry = (cpu->xpsr & XPSR_C) != 0;
-    uint32_t shifted = shift_c(cpu->r[rm], type, amount, carry, &carry);
+    uint32_t shifted;
+    if (type == 3 && amount == 0) { /* RRX */
+        shifted = ((uint32_t)carry << 31) | (cpu->r[rm] >> 1);
+        carry = (int)(cpu->r[rm] & 1u);
+    } else {
+        shifted = shift_c(cpu->r[rm], type, amount, carry, &carry);
+    }
     uint32_t a = read_reg(cpu, rn, pc, 1);
     uint32_t result = 0;
     int write = 1;
@@ -1291,7 +1293,7 @@ static int exec_shift_reg(KfCpu *cpu, uint32_t insn, uint32_t pc)
         else if (kind == 1)
             value = ((value & 0x00FF00FFu) << 8) | ((value & 0xFF00FF00u) >> 8);
         else
-            value = (value & 0xFFFF0000u) | (uint32_t)__builtin_bswap16((uint16_t)value);
+            value = (uint32_t)(int32_t)(int16_t)__builtin_bswap16((uint16_t)value);
         cpu->r[rd] = value;
         cpu->r[15] = next;
         return 0;
@@ -1358,7 +1360,8 @@ static int exec_mul(KfCpu *cpu, uint32_t insn, uint32_t pc)
     if ((insn & 0xFFF0F0F0u) == 0xFB90F0F0u) { /* SDIV */
         int32_t n = (int32_t)cpu->r[rn];
         int32_t m = (int32_t)cpu->r[rm];
-        cpu->r[rd] = m == 0 ? 0 : (uint32_t)(n / m);
+        /* INT_MIN / -1 overflows, which traps in WebAssembly. */
+        cpu->r[rd] = m == 0 ? 0 : m == -1 ? 0u - (uint32_t)n : (uint32_t)(n / m);
         cpu->r[15] = next;
         return 0;
     }
@@ -1410,7 +1413,7 @@ static int exec_parallel(KfCpu *cpu, uint32_t insn, uint32_t pc)
         else if (kind == 1)
             value = ((value & 0x00FF00FFu) << 8) | ((value & 0xFF00FF00u) >> 8);
         else
-            value = (value & 0xFFFF0000u) | (uint32_t)__builtin_bswap16((uint16_t)value);
+            value = (uint32_t)(int32_t)(int16_t)__builtin_bswap16((uint16_t)value);
         cpu->r[rd] = value;
         cpu->r[15] = next;
         return 0;

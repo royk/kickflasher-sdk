@@ -35,10 +35,32 @@ After an SDK or emulator change, run:
 emu/check.sh
 ```
 
-That rebuilds the native core, boots stock firmware, and checks the settled
-Drive screen hash `502c4a4f`, a 220 Hz tone, Next FX to Tremolo, and a knob
-sweep. The same script also boots the existing Wasm JIT runner when Node and
-`emu/web/kf_jit.js` are already present. It does not rebuild Wasm.
+It starts with random instructions, a second or two for about 100 instruction
+forms:
+
+- `kf_insn_check` runs them on the interpreter (`kf_cpu.c`, `kf_vfp.c`) and on
+  Unicorn.
+- `kf_jit.js --insn-check` runs them on the Wasm JIT and on the interpreter.
+
+A failure prints the instruction and every register that differs. The cases
+depend only on the seed, so they repeat. For a longer search after a change to
+the interpreter or the JIT, give more cases per form and another seed:
+
+```
+emu/kf_insn_check 40000 7
+node emu/web/kf_jit.js --insn-check 1500 7
+```
+
+New instruction support needs a line in `kf_insn_cases.h`.
+
+The script then rebuilds the native core, boots stock firmware, and checks the
+settled Drive screen hash `502c4a4f`, a 220 Hz tone, Next FX to Tremolo, and a
+knob sweep, and boots the Wasm JIT runner when Node is present.
+
+Each Wasm build script stores a fingerprint of its sources in `emu/web/`. When
+the sources have changed since, the check rebuilds the module, or fails if
+Emscripten is not installed. `kf_jit.js`, `kf_jit.wasm`, and `kf_jit.sources`
+are committed together.
 
 ## Native core
 

@@ -27,6 +27,7 @@ emu/__pycache__/
 **/__pycache__/
 emu/kf_emu_native
 emu/kf_check
+emu/kf_insn_check
 emu/kf_diff
 emu/kf_interp_boot
 emu/kf_boot_diff
@@ -36,6 +37,7 @@ emu/web/node_modules/
 emu/web/vendor/
 emu/web/kf_emu.js
 emu/web/kf_emu.wasm
+emu/web/kf_emu.sources
 emu/web/kf_emu_wasm.js
 emu/web/kf_emu_wasm.wasm
 
