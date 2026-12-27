@@ -2,7 +2,7 @@ const screen = document.getElementById("screen");
 const ctx = screen.getContext("2d");
 const statusEl = document.getElementById("status");
 const ledsEl = document.getElementById("leds");
-const worker = new Worker(new URL("./kf_worker.js?v=boot3", import.meta.url), { type: "module" });
+const worker = new Worker(new URL("./kf_worker.js?v=boot4", import.meta.url), { type: "module" });
 
 const knobNames = ["Knob 1", "Knob 2", "Knob 3", "Knob 4"];
 const buttonNames = ["Button 1", "Button 2", "Button 3", "Button 4"];

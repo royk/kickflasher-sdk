@@ -138,6 +138,102 @@ static void vcmp_f64(KfCpu *cpu, double a, double b)
         set_fpscr_nzcv(cpu, 0, 0, 1, 0);
 }
 
+static int vsel_passed(const KfCpu *cpu, int cc)
+{
+    int z = (cpu->xpsr & 0x40000000u) != 0;
+    int v = (cpu->xpsr & 0x10000000u) != 0;
+    int n = (cpu->xpsr & 0x80000000u) != 0;
+    if (cc == 0)
+        return z;
+    if (cc == 1)
+        return v;
+    if (cc == 2)
+        return n == v;
+    return !z && n == v;
+}
+
+static float vmaxnm_f32(float a, float b)
+{
+    if (isnan(a) && isnan(b))
+        return a;
+    if (isnan(a))
+        return b;
+    if (isnan(b))
+        return a;
+    if (a > b)
+        return a;
+    if (b > a)
+        return b;
+    return signbit(a) ? b : a;
+}
+
+static float vminnm_f32(float a, float b)
+{
+    if (isnan(a) && isnan(b))
+        return a;
+    if (isnan(a))
+        return b;
+    if (isnan(b))
+        return a;
+    if (a < b)
+        return a;
+    if (b < a)
+        return b;
+    return signbit(a) ? a : b;
+}
+
+static double vmaxnm_f64(double a, double b)
+{
+    if (isnan(a) && isnan(b))
+        return a;
+    if (isnan(a))
+        return b;
+    if (isnan(b))
+        return a;
+    if (a > b)
+        return a;
+    if (b > a)
+        return b;
+    return signbit(a) ? b : a;
+}
+
+static double vminnm_f64(double a, double b)
+{
+    if (isnan(a) && isnan(b))
+        return a;
+    if (isnan(a))
+        return b;
+    if (isnan(b))
+        return a;
+    if (a < b)
+        return a;
+    if (b < a)
+        return b;
+    return signbit(a) ? a : b;
+}
+
+static float vrint_f32(float value, int mode)
+{
+    if (mode == 0)
+        return roundf(value);
+    if (mode == 1)
+        return nearbyintf(value);
+    if (mode == 2)
+        return ceilf(value);
+    return floorf(value);
+}
+
+static double vrint_f64(double value, int mode)
+{
+    if (mode == 0)
+        return round(value);
+    if (mode == 1)
+        return nearbyint(value);
+    if (mode == 2)
+        return ceil(value);
+    return floor(value);
+}
+
 static float vfp_imm_f32(uint32_t imm8)
 {
     uint32_t sign = (imm8 >> 7) & 1u;
@@ -252,6 +348,41 @@ static int exec_vfp_dp(KfCpu *cpu, uint32_t insn, uint32_t pc)
     int dm = (m << 4) | vm;
     /* Bit 6 of hw1 is the destination D bit, not part of the opcode. */
     uint32_t opc1 = ((hw1 >> 4) & 0xFu) & ~4u;
+
+    /* VSEL, VMAXNM/VMINNM, and VRINT use the FE prefix. Decode them before
+     * the EE three-register path, which otherwise treats them as VDIV. */
+    if ((hw1 & 0xFF80u) == 0xFE00u && (hw2 & 0x0E50u) == 0x0A00u) {
+        int take_n = vsel_passed(cpu, (int)((hw1 >> 4) & 3u));
+        if (sz)
+            dput(cpu, dd, take_n ? dget(cpu, dn) : dget(cpu, dm));
+        else
+            sput(cpu, sd, take_n ? sget(cpu, sn) : sget(cpu, sm));
+        cpu->r[15] = pc + 4u;
+        return 0;
+    }
+    if ((hw1 & 0xFFB0u) == 0xFE80u && (hw2 & 0x0E10u) == 0x0A00u) {
+        int is_min = (hw2 >> 6) & 1;
+        if (sz) {
+            double a = dget(cpu, dn);
+            double b = dget(cpu, dm);
+            dput(cpu, dd, is_min ? vminnm_f64(a, b) : vmaxnm_f64(a, b));
+        } else {
+            float a = sget(cpu, sn);
+            float b = sget(cpu, sm);
+            sput(cpu, sd, is_min ? vminnm_f32(a, b) : vmaxnm_f32(a, b));
+        }
+        cpu->r[15] = pc + 4u;
+        return 0;
+    }
+    if ((hw1 & 0xFFB0u) == 0xFEB0u && (hw2 & 0x0F50u) == 0x0A40u) {
+        int mode = (int)(hw1 & 3u);
+        if (sz)
+            dput(cpu, dd, vrint_f64(dget(cpu, dm), mode));
+        else
+            sput(cpu, sd, vrint_f32(sget(cpu, sm), mode));
+        cpu->r[15] = pc + 4u;
+        return 0;
+    }
 
     /* VMOV between core and single */
     if ((hw1 & 0x0FE0u) == 0x0E00u && (hw2 & 0x0F7Fu) == 0x0A10u) {
