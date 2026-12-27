@@ -34,6 +34,7 @@ from unicorn.arm_const import (
     UC_ARM_REG_CONTROL,
     UC_ARM_REG_D0,
     UC_ARM_REG_FPSCR,
+    UC_ARM_REG_S0,
     UC_ARM_REG_LR,
     UC_ARM_REG_PC,
     UC_ARM_REG_PRIMASK,
@@ -161,7 +162,7 @@ RCC_CR_PLL2RDY = 1 << 27
 RCC_CR_PLL3ON = 1 << 28
 RCC_CR_PLL3RDY = 1 << 29
 
-EXC_RETURN_THREAD_MSP = 0xFFFFFFF9
+EXC_RETURN_THREAD_MSP = 0xFFFFFFE9
 IRQ_SYSTICK = 15
 IRQ_DMA1_STREAM0 = 16 + 11
 IRQ_DMA1_STREAM1 = 16 + 12
@@ -703,9 +704,17 @@ class KickflasherMachine:
             pc & ~1,
             xpsr,
         ]
+        sregs = [self.mu.reg_read(UC_ARM_REG_S0 + i) for i in range(16)]
+        fpscr = self.mu.reg_read(UC_ARM_REG_FPSCR)
         if sp & 4:
             sp -= 4
             frame[7] |= 1 << 9
+        # Cortex-M7 stacks S0-S15 and FPSCR above the integer frame.
+        sp -= 0x48
+        for i, word in enumerate(sregs):
+            self._write32(sp + i * 4, word)
+        self._write32(sp + 0x40, fpscr)
+        self._write32(sp + 0x44, 0)
         sp -= 32
         for i, word in enumerate(frame):
             self._write32(sp + i * 4, word)
@@ -713,6 +722,7 @@ class KickflasherMachine:
         self.mu.reg_write(UC_ARM_REG_LR, EXC_RETURN_THREAD_MSP)
         self.mu.reg_write(UC_ARM_REG_PC, handler | 1)
         self.mu.reg_write(UC_ARM_REG_XPSR, (xpsr & 0xFF000000) | irq)
+        self.mu.reg_write(UC_ARM_REG_FPSCR, 0)
         self.in_exception = True
         return True
 
@@ -720,6 +730,10 @@ class KickflasherMachine:
         sp = self.mu.reg_read(UC_ARM_REG_SP)
         words = [self._read32(sp + i * 4) for i in range(8)]
         sp += 32
+        for i in range(16):
+            self.mu.reg_write(UC_ARM_REG_S0 + i, self._read32(sp + i * 4))
+        self.mu.reg_write(UC_ARM_REG_FPSCR, self._read32(sp + 0x40))
+        sp += 0x48
         if words[7] & (1 << 9):
             sp += 4
         self.mu.reg_write(UC_ARM_REG_R0, words[0])

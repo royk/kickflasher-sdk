@@ -69,7 +69,7 @@
 #define SPI_SR_EOT (1u << 3)
 #define SPI_SR_TXTF (1u << 4)
 
-#define EXC_RETURN_THREAD_MSP 0xFFFFFFF9u
+#define EXC_RETURN_THREAD_MSP 0xFFFFFFE9u
 #define IRQ_SYSTICK 15
 #define IRQ_DMA1_STREAM1 (16 + 12)
 
@@ -632,10 +632,20 @@ static int enter_exception(KfMachine *m, int irq)
         pc & ~1u,
         xpsr,
     };
+    uint32_t sregs[16];
+    uint32_t fpscr = reg_read(m->mu, UC_ARM_REG_FPSCR);
+    for (int i = 0; i < 16; i++)
+        sregs[i] = reg_read(m->mu, UC_ARM_REG_S0 + i);
     if (sp & 4u) {
         sp -= 4;
         frame[7] |= 1u << 9;
     }
+    /* Cortex-M7 stacks S0-S15 and FPSCR above the integer frame. */
+    sp -= 0x48u;
+    for (int i = 0; i < 16; i++)
+        mem_write32(m, sp + (uint32_t)i * 4u, sregs[i]);
+    mem_write32(m, sp + 0x40u, fpscr);
+    mem_write32(m, sp + 0x44u, 0);
     sp -= 32;
     for (int i = 0; i < 8; i++)
         mem_write32(m, sp + (uint32_t)i * 4u, frame[i]);
@@ -644,6 +654,7 @@ static int enter_exception(KfMachine *m, int irq)
     reg_write(m->mu, UC_ARM_REG_PC, handler | 1u);
     /* ITSTATE is stacked with xPSR and must be clear while the handler runs. */
     reg_write(m->mu, UC_ARM_REG_XPSR, (xpsr & 0xF9FF0000u) | 0x01000000u | (uint32_t)irq);
+    reg_write(m->mu, UC_ARM_REG_FPSCR, 0);
     m->in_exception = 1;
     return 1;
 }
@@ -655,6 +666,10 @@ static void leave_exception(KfMachine *m)
     for (int i = 0; i < 8; i++)
         words[i] = mem_read32(m, sp + (uint32_t)i * 4u);
     sp += 32;
+    for (int i = 0; i < 16; i++)
+        reg_write(m->mu, UC_ARM_REG_S0 + i, mem_read32(m, sp + (uint32_t)i * 4u));
+    reg_write(m->mu, UC_ARM_REG_FPSCR, mem_read32(m, sp + 0x40u));
+    sp += 0x48u;
     if (words[7] & (1u << 9))
         sp += 4;
     reg_write(m->mu, UC_ARM_REG_R0, words[0]);

@@ -474,16 +474,25 @@ export class KfMachine {
       (pc & ~1) >>> 0,
       xpsr,
     ];
+    const sregs = [];
+    for (let i = 0; i < 16; i++) sregs.push(this.readS(i));
+    const fpscr = this.mu.reg_read_i32(this.uc.ARM_REG_FPSCR) >>> 0;
     if (sp & 4) {
       sp -= 4;
       frame[7] |= 1 << 9;
     }
+    // Cortex-M7 stacks S0-S15 and FPSCR above the integer frame.
+    sp -= 0x48;
+    for (let i = 0; i < 16; i++) this.write32(sp + i * 4, sregs[i]);
+    this.write32(sp + 0x40, fpscr);
+    this.write32(sp + 0x44, 0);
     sp -= 32;
     for (let i = 0; i < 8; i++) this.write32(sp + i * 4, frame[i]);
     this.mu.reg_write_i32(this.uc.ARM_REG_SP, sp);
-    this.mu.reg_write_i32(this.uc.ARM_REG_LR, 0xfffffff9);
+    this.mu.reg_write_i32(this.uc.ARM_REG_LR, 0xffffffe9);
     this.mu.reg_write_i32(this.uc.ARM_REG_PC, handler | 1);
     this.mu.reg_write_i32(this.uc.ARM_REG_XPSR, (xpsr & 0xff000000) | irq);
+    this.mu.reg_write_i32(this.uc.ARM_REG_FPSCR, 0);
     this.inException = true;
     return true;
   }
@@ -493,6 +502,9 @@ export class KfMachine {
     const words = [];
     for (let i = 0; i < 8; i++) words.push(this.read32(sp + i * 4));
     sp += 32;
+    for (let i = 0; i < 16; i++) this.writeS(i, this.read32(sp + i * 4));
+    this.mu.reg_write_i32(this.uc.ARM_REG_FPSCR, this.read32(sp + 0x40));
+    sp += 0x48;
     if (words[7] & (1 << 9)) sp += 4;
     this.mu.reg_write_i32(this.uc.ARM_REG_R0, words[0]);
     this.mu.reg_write_i32(this.uc.ARM_REG_R1, words[1]);
@@ -505,6 +517,21 @@ export class KfMachine {
     this.mu.reg_write_i32(this.uc.ARM_REG_SP, sp);
     this.inException = false;
     this.pendingExcReturn = false;
+  }
+
+  readS(index) {
+    const d = this.mu.reg_read_i64(this.uc.ARM_REG_D0 + (index >> 1));
+    const bits = typeof d === "bigint" ? d : BigInt(d);
+    return Number((index & 1) ? (bits >> 32n) & 0xffffffffn : bits & 0xffffffffn) >>> 0;
+  }
+
+  writeS(index, value) {
+    const reg = this.uc.ARM_REG_D0 + (index >> 1);
+    const d = this.mu.reg_read_i64(reg);
+    let bits = typeof d === "bigint" ? d : BigInt(d);
+    const word = BigInt(value >>> 0);
+    bits = (index & 1) ? ((bits & 0xffffffffn) | (word << 32n)) : ((bits & 0xffffffff00000000n) | word);
+    this.mu.reg_write_i64(reg, bits);
   }
 
   pc() {

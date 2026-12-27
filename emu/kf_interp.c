@@ -68,7 +68,7 @@
 #define SPI_SR_EOT (1u << 3)
 #define SPI_SR_TXTF (1u << 4)
 
-#define EXC_RETURN_THREAD_MSP 0xFFFFFFF9u
+#define EXC_RETURN_THREAD_MSP 0xFFFFFFE9u
 #define IRQ_SYSTICK 15
 #define IRQ_DMA1_STREAM1 (16 + 12)
 
@@ -604,10 +604,22 @@ static int enter_exception(KfInterp *m, int irq)
         m->cpu.r[0], m->cpu.r[1], m->cpu.r[2], m->cpu.r[3],
         m->cpu.r[12], m->cpu.r[14], m->cpu.r[15] & ~1u, m->cpu.xpsr & ~(1u << 9),
     };
+    uint32_t sregs[16];
+    uint32_t fpscr = m->cpu.fpscr;
+    for (int i = 0; i < 16; i++) {
+        uint64_t d = m->cpu.d[i >> 1];
+        sregs[i] = (i & 1) ? (uint32_t)(d >> 32) : (uint32_t)d;
+    }
     if (sp & 4u) {
         sp -= 4;
         frame[7] |= 1u << 9;
     }
+    /* Cortex-M7 stacks S0-S15 and FPSCR above the integer frame. */
+    sp -= 0x48u;
+    for (int i = 0; i < 16; i++)
+        mem_write32(m, sp + (uint32_t)i * 4u, sregs[i]);
+    mem_write32(m, sp + 0x40u, fpscr);
+    mem_write32(m, sp + 0x44u, 0);
     sp -= 32;
     for (int i = 0; i < 8; i++)
         mem_write32(m, sp + (uint32_t)i * 4u, frame[i]);
@@ -617,6 +629,7 @@ static int enter_exception(KfInterp *m, int irq)
     /* ITSTATE is stacked with xPSR and must be clear while the handler runs.
      * Leaving IT[1:0] set makes the handler conditionally skip instructions. */
     m->cpu.xpsr = (m->cpu.xpsr & 0xF9FF0000u) | 0x01000000u | (uint32_t)irq;
+    m->cpu.fpscr = 0;
     m->in_exception = 1;
     return 1;
 }
@@ -628,6 +641,17 @@ static void leave_exception(KfInterp *m)
     for (int i = 0; i < 8; i++)
         words[i] = mem_read32(m, sp + (uint32_t)i * 4u);
     sp += 32;
+    for (int i = 0; i < 16; i++) {
+        uint32_t value = mem_read32(m, sp + (uint32_t)i * 4u);
+        uint64_t d = m->cpu.d[i >> 1];
+        if (i & 1)
+            d = (d & 0xFFFFFFFFull) | ((uint64_t)value << 32);
+        else
+            d = (d & 0xFFFFFFFF00000000ull) | value;
+        m->cpu.d[i >> 1] = d;
+    }
+    m->cpu.fpscr = mem_read32(m, sp + 0x40u);
+    sp += 0x48u;
     if (words[7] & (1u << 9))
         sp += 4;
     m->cpu.r[0] = words[0];

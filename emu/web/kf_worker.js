@@ -1,6 +1,6 @@
 /* Runs the Kickflasher WASM core off the page thread. */
 
-import createKfModule from "./kf_emu.js?v=boot5";
+import createKfModule from "./kf_emu.js?v=boot6";
 
 const FRAMES = 48;
 const BLOCK = FRAMES * 2;
