@@ -1,6 +1,6 @@
 /* Runs the Kickflasher WASM core off the page thread. */
 
-import createKfModule from "./kf_emu.js?v=boot6";
+import createKfModule from "./kf_emu.js?v=boot16";
 
 const FRAMES = 48;
 const BLOCK = FRAMES * 2;
@@ -8,12 +8,14 @@ const SAMPLE_RATE = 48000;
 const BLOCK_MS = (FRAMES / SAMPLE_RATE) * 1000;
 const PREFILL_BLOCKS = 24;
 const IDLE_LEAD_BLOCKS = 4;
+const LIVE_RMS = 0.01;
 
 let Module = null;
 let machine = 0;
 let running = false;
 let audioOn = false;
 let inPtr = 0;
+let in3Ptr = 0;
 let outPtr = 0;
 let lastFrame = 0;
 let lastAudio = 0;
@@ -24,9 +26,19 @@ let tonePhase = 0;
 let wavSamples = null;
 let wavOffset = 0;
 let micQueue = [];
+let in3On = false;
+let in3Mode = "tone";
+let in3ToneHz = 110;
+let in3TonePhase = 0;
+let in3WavSamples = null;
+let in3WavOffset = 0;
+let in3MicQueue = [];
 let paceOrigin = 0;
 let pacedBlocks = 0;
 let paceTimer = 0;
+let peakIn1 = 0;
+let peakIn2 = 0;
+let peakIn3 = 0;
 
 const pump = new MessageChannel();
 pump.port1.onmessage = () => loop();
@@ -62,6 +74,7 @@ function stopReason() {
 function ensureBuffers() {
   if (inPtr) return;
   inPtr = Module._malloc(BLOCK * 4);
+  in3Ptr = Module._malloc(FRAMES * 4);
   outPtr = Module._malloc(BLOCK * 4);
 }
 
@@ -99,9 +112,14 @@ function scheduleLoop() {
   }, Math.min(wait, 8));
 }
 
+function rms(sumSq, count) {
+  return count ? Math.sqrt(sumSq / count) : 0;
+}
+
 function fillInput() {
   const dest = Module.HEAPF32.subarray(inPtr >>> 2, (inPtr >>> 2) + BLOCK);
   dest.fill(0);
+  if (!audioOn) return;
   if (inputMode === "tone") {
     const step = 2 * Math.PI * toneHz / SAMPLE_RATE;
     for (let i = 0; i < FRAMES; i++) {
@@ -127,10 +145,75 @@ function fillInput() {
       else micQueue[0] = chunk.subarray(take);
     }
   }
+  let sq1 = 0;
+  let sq2 = 0;
+  for (let i = 0; i < FRAMES; i++) {
+    const left = dest[i * 2];
+    const right = dest[i * 2 + 1];
+    sq1 += left * left;
+    sq2 += right * right;
+  }
+  peakIn1 = Math.max(peakIn1, rms(sq1, FRAMES));
+  peakIn2 = Math.max(peakIn2, rms(sq2, FRAMES));
+}
+
+function fillSidechain() {
+  const dest = Module.HEAPF32.subarray(in3Ptr >>> 2, (in3Ptr >>> 2) + FRAMES);
+  dest.fill(0);
+  if (!in3On) {
+    peakIn3 = Math.max(peakIn3, 0);
+    return dest;
+  }
+  if (in3Mode === "tone") {
+    const step = 2 * Math.PI * in3ToneHz / SAMPLE_RATE;
+    for (let i = 0; i < FRAMES; i++) {
+      dest[i] = 0.2 * Math.sin(in3TonePhase);
+      in3TonePhase += step;
+    }
+  } else if (in3Mode === "wav" && in3WavSamples) {
+    for (let i = 0; i < FRAMES; i++) {
+      dest[i] = in3WavSamples[in3WavOffset] || 0;
+      in3WavOffset++;
+      if (in3WavOffset >= in3WavSamples.length) in3WavOffset = 0;
+    }
+  } else if (in3Mode === "mic") {
+    let written = 0;
+    while (written < FRAMES && in3MicQueue.length) {
+      const chunk = in3MicQueue[0];
+      const take = Math.min(FRAMES - written, chunk.length);
+      dest.set(chunk.subarray(0, take), written);
+      written += take;
+      if (take === chunk.length) in3MicQueue.shift();
+      else in3MicQueue[0] = chunk.subarray(take);
+    }
+  }
+  let sq = 0;
+  for (let i = 0; i < FRAMES; i++) sq += dest[i] * dest[i];
+  peakIn3 = Math.max(peakIn3, rms(sq, FRAMES));
+  return dest;
+}
+
+function postLevels() {
+  self.postMessage({
+    type: "levels",
+    in1: peakIn1,
+    in2: peakIn2,
+    in3: peakIn3,
+    live1: peakIn1 >= LIVE_RMS,
+    live2: peakIn2 >= LIVE_RMS,
+    live3: peakIn3 >= LIVE_RMS,
+  });
+  peakIn1 = 0;
+  peakIn2 = 0;
+  peakIn3 = 0;
 }
 
 async function boot(bytes) {
-  if (!Module) Module = await createKfModule();
+  if (!Module) {
+    Module = await createKfModule({
+      locateFile: (path) => new URL(path + "?v=boot16", import.meta.url).href,
+    });
+  }
   if (machine) {
     Module._kf_destroy(machine);
     machine = 0;
@@ -168,8 +251,10 @@ function loop() {
   const hasAudio = Module._kf_audio_callbacks(machine) > 0;
   const due = blocksDue();
   while (blocks < 32 && pacedBlocks < due && performance.now() - t0 < 8) {
+    fillInput();
+    fillSidechain();
     if (hasAudio) {
-      fillInput();
+      Module._kf_set_sidechain(machine, in3Ptr, FRAMES);
       if (Module._kf_run_audio_block(machine, inPtr, outPtr, FRAMES) !== 0) {
         running = false;
         self.postMessage({ type: "error", text: stopReason() });
@@ -197,6 +282,7 @@ function loop() {
   if (now - lastWall >= 250) {
     const wall = now - lastWall;
     const advanced = audio - lastAudio;
+    postLevels();
     self.postMessage({
       type: "speed",
       realtime: wall > 0 ? advanced / wall : 0,
@@ -239,6 +325,18 @@ self.onmessage = async (event) => {
       micQueue.push(new Float32Array(msg.samples));
       if (micQueue.length > 32) micQueue.splice(0, micQueue.length - 32);
       inputMode = "mic";
+    } else if (msg.type === "in3") {
+      in3On = !!msg.on;
+      if (msg.mode) in3Mode = msg.mode;
+      if (msg.toneHz) in3ToneHz = msg.toneHz;
+    } else if (msg.type === "in3-wav") {
+      in3WavSamples = new Float32Array(msg.samples);
+      in3WavOffset = 0;
+      in3Mode = "wav";
+    } else if (msg.type === "in3-mic") {
+      in3MicQueue.push(new Float32Array(msg.samples));
+      if (in3MicQueue.length > 32) in3MicQueue.splice(0, in3MicQueue.length - 32);
+      in3Mode = "mic";
     }
   } catch (err) {
     running = false;

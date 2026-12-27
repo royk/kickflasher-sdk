@@ -106,6 +106,7 @@ struct KfMachine {
     float knobs[4];
     int buttons[4];
     int feet[2];
+    float host_in3[KF_AUDIO_FRAMES];
     int in_exception;
     int pending_exc_return;
     int pending_audio;
@@ -118,6 +119,9 @@ struct KfMachine {
     uint8_t ring_shift[RING_FRAME_BYTES];
     int ring_shift_len;
     uint8_t leds[KF_LED_COUNT * 3];
+    uint32_t spi_fast_pc;
+    uc_hook spi_fast_hook;
+    int spi_fast_hooked;
     char stop_reason[160];
 };
 
@@ -485,6 +489,64 @@ static void decode_rings(KfMachine *m)
     }
 }
 
+static void spi_tx(KfMachine *m, uint32_t base, uint8_t byte);
+
+static uint32_t find_spi_fast(KfMachine *m)
+{
+    static const uint8_t sig[] = {
+        0x2d, 0xe9, 0xf8, 0x43, 0x1d, 0x46, 0x90, 0xf8,
+        0x80, 0x30, 0x01, 0x2b, 0x00, 0xf0, 0xc0, 0x80
+    };
+    uint8_t flash[FLASH_SIZE];
+    if (uc_mem_read(m->mu, FLASH_BASE, flash, FLASH_SIZE) != UC_ERR_OK)
+        return 0;
+    for (uint32_t i = 0; i + sizeof(sig) <= FLASH_SIZE; i++) {
+        if (memcmp(flash + i, sig, sizeof(sig)) == 0)
+            return FLASH_BASE + i;
+    }
+    return 0;
+}
+
+static int spi_fast(KfMachine *m)
+{
+    uint32_t pc = reg_read(m->mu, UC_ARM_REG_PC) & ~1u;
+    uint32_t hspi, buf, size, inst, base;
+    uint8_t byte;
+    if (!m->spi_fast_pc || pc != m->spi_fast_pc)
+        return 0;
+    hspi = reg_read(m->mu, UC_ARM_REG_R0);
+    buf = reg_read(m->mu, UC_ARM_REG_R1);
+    size = reg_read(m->mu, UC_ARM_REG_R2) & 0xffffu;
+    if (!hspi || !buf || !size)
+        return 0;
+    inst = mem_read32(m, hspi);
+    if (inst == SPI1_BASE)
+        base = SPI1_BASE;
+    else if (inst == SPI3_BASE)
+        base = SPI3_BASE;
+    else
+        return 0;
+    for (uint32_t i = 0; i < size; i++) {
+        if (uc_mem_read(m->mu, buf + i, &byte, 1) != UC_ERR_OK)
+            return 0;
+        spi_tx(m, base, byte);
+    }
+    reg_write(m->mu, UC_ARM_REG_R0, 0);
+    reg_write(m->mu, UC_ARM_REG_PC, reg_read(m->mu, UC_ARM_REG_LR) | 1u);
+    return 1;
+}
+
+static void hook_spi_fast(uc_engine *uc, uint64_t address, uint32_t size, void *user)
+{
+    KfMachine *m = user;
+    (void)uc;
+    (void)size;
+    if ((address & ~1u) != m->spi_fast_pc)
+        return;
+    if (spi_fast(m))
+        uc_emu_stop(m->mu);
+}
+
 static void spi_tx(KfMachine *m, uint32_t base, uint8_t byte)
 {
     if (base == SPI1_BASE) {
@@ -741,6 +803,12 @@ static int emu_until(KfMachine *m, int count)
                 remaining = 1;
             continue;
         }
+        if (spi_fast(m)) {
+            remaining -= 1;
+            if (remaining < 0)
+                remaining = 0;
+            continue;
+        }
         if (emulate_vfp(m)) {
             remaining -= 1;
             if (remaining < 0)
@@ -755,9 +823,29 @@ static int emu_until(KfMachine *m, int count)
     return 0;
 }
 
+static uint16_t sidechain_adc(float sample)
+{
+    float uni = sample * 0.5f + 0.5f;
+    if (uni < 0.f)
+        uni = 0.f;
+    if (uni > 1.f)
+        uni = 1.f;
+    return (uint16_t)(uni * 65535.f);
+}
+
+static void write_sidechain_mailbox(KfMachine *m)
+{
+    mem_write32(m, KF_SIDECHAIN_MAGIC_ADDR, KF_SIDECHAIN_MAGIC);
+    for (int i = 0; i < KF_AUDIO_FRAMES; i++) {
+        uint32_t bits;
+        memcpy(&bits, &m->host_in3[i], sizeof(bits));
+        mem_write32(m, KF_SIDECHAIN_BUF_ADDR + (uint32_t)i * 4u, bits);
+    }
+}
+
 static void fill_adc(KfMachine *m)
 {
-    uint16_t samples[4];
+    uint16_t samples[5];
     for (int i = 0; i < 4; i++) {
         float k = m->knobs[i];
         if (k < 0.f)
@@ -766,6 +854,7 @@ static void fill_adc(KfMachine *m)
             k = 1.f;
         samples[i] = (uint16_t)(k * 65535.f);
     }
+    samples[4] = sidechain_adc(m->host_in3[0]);
     uc_mem_write(m->mu, ADC_DMA_ADDR, samples, sizeof(samples));
 }
 
@@ -825,6 +914,7 @@ static void service_audio(KfMachine *m)
     int half = m->audio_phase & 1;
     int words = 96;
     uint32_t offset = half ? (uint32_t)words : 0;
+    write_sidechain_mailbox(m);
     fill_audio_rx(m, offset, words);
     uint32_t lisr = mem_read32(m, DMA1_BASE);
     if (half == 0)
@@ -956,6 +1046,12 @@ int kf_load(KfMachine *m, const uint8_t *data, size_t len)
     reset_core(m);
     m->booted = 0;
     m->stop_reason[0] = 0;
+    m->spi_fast_pc = find_spi_fast(m);
+    if (m->spi_fast_pc && !m->spi_fast_hooked) {
+        uc_hook_add(m->mu, &m->spi_fast_hook, UC_HOOK_CODE, (void *)hook_spi_fast, m,
+                    m->spi_fast_pc, m->spi_fast_pc);
+        m->spi_fast_hooked = 1;
+    }
     return 0;
 }
 
@@ -1004,6 +1100,16 @@ void kf_set_footswitch(KfMachine *m, int index, int pressed)
 {
     if (index >= 0 && index < 2)
         m->feet[index] = pressed ? 1 : 0;
+}
+
+void kf_set_sidechain(KfMachine *m, const float *samples, int frames)
+{
+    memset(m->host_in3, 0, sizeof(m->host_in3));
+    if (!samples || frames <= 0)
+        return;
+    if (frames > KF_AUDIO_FRAMES)
+        frames = KF_AUDIO_FRAMES;
+    memcpy(m->host_in3, samples, (size_t)frames * sizeof(float));
 }
 
 int kf_run_slice(KfMachine *m, int slice_insns)
@@ -1079,6 +1185,7 @@ int kf_run_audio_block(KfMachine *m, const float *in_lr, float *out_lr, int fram
         return -1;
     m->use_host_audio = 1;
     memcpy(m->host_in, in_lr, sizeof(m->host_in));
+    write_sidechain_mailbox(m);
     int start = m->audio_callbacks;
     for (int i = 0; i < 64; i++) {
         if (kf_run_slice(m, RUN_SLICE_INSNS) != 0)

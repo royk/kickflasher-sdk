@@ -13,7 +13,7 @@ schematic freezes the wiring. Details live in [docs/pinout.md](docs/pinout.md).
 ## Hardware
 
 - Daisy Seed 3, 480 MHz, 32-bit stereo, 64 MB SDRAM
-- 2 in / 2 out on the Seed codec
+- 2 in / 2 out on the Seed codec, plus IN 3 sidechain on ADC A5
 - USB-C for MIDI and flashing
 - 4 knobs, 4 buttons, 2 footswitches
 - 2" IPS TFT (assumed ST7789, 320x240 landscape)
@@ -24,7 +24,7 @@ schematic freezes the wiring. Details live in [docs/pinout.md](docs/pinout.md).
 ```
 src/                  Board class, pin map, TFT, rings
 firmware/             Stock Drive + Tremolo firmware
-examples/             Blink, Controls, Passthrough, Screen, Midi
+examples/             Blink, Controls, Passthrough, Screen, Midi, Sidechain
 libDaisy/             Submodule
 DaisySP/              Submodule
 docs/pinout.md        Proposed Seed pin map
@@ -112,10 +112,16 @@ make -C firmware
 make -C firmware program-dfu
 ```
 
+IN 3 is the sidechain jack. In the audio callback, read frame `i` with
+`hw.GetSidechain(i)`. `examples/Sidechain` copies that sample to both outputs.
+
 The same ELF or `.bin` can be booted on this machine without a Daisy attached.
 The Python runner is the debug oracle. The native core is the fast path. The
 browser page at `emu/web/` runs that core as WebAssembly. See
 [emu/README.md](emu/README.md).
+
+After an SDK or emulator change, run `emu/check.sh`. That is the standing
+check for stock boot, the Drive screen, Next FX, knobs, and the 220 Hz tone.
 
 ## First firmware
 

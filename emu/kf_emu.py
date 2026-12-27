@@ -756,7 +756,8 @@ class KickflasherMachine:
         samples = []
         for knob in self.knobs:
             samples.append(int(max(0.0, min(1.0, knob)) * 65535) & 0xFFFF)
-        # Firmware currently registers 4 knob channels.
+        # Fifth channel is IN 3. Mid-scale is silence until a host feeds it.
+        samples.append(32768)
         blob = b"".join(struct.pack("<H", s) for s in samples)
         self.mu.mem_write(ADC_DMA_ADDR, blob)
 

@@ -1503,12 +1503,12 @@ static void emit_vfp(Buf *c, uint32_t insn, uint32_t pc)
             opc1 == 0x8 || opc1 == 0xC) {
             if (opc1 == 0x0 || opc1 == 0x1) {
                 emit_get_s(c, sd); bput(c, 0xBE);
+                if (opc1 == 0x1) /* VNMLA, VNMLS negate the accumulator */
+                    bput(c, 0x8C);
                 emit_get_s(c, sn); bput(c, 0xBE);
                 emit_get_s(c, sm); bput(c, 0xBE);
                 bput(c, 0x94);
                 bput(c, op ? 0x93 : 0x92);
-                if (opc1 == 0x1)
-                    bput(c, 0x8C);
             } else if (opc1 == 0x2) {
                 emit_get_s(c, sn); bput(c, 0xBE);
                 emit_get_s(c, sm); bput(c, 0xBE);
@@ -1877,8 +1877,7 @@ static int emit_op(Buf *c, const JitOp *op, uint32_t next_pc)
             bput(c, 0x75);
         bput(c, 0x0B);
         bput(c, 0x0B);
-        bput(c, 0x22); buleb(c, 5);
-        emit_set_r(c, op->rd);
+        bput(c, 0x21); buleb(c, 5);
         bput(c, 0x20); buleb(c, 2);
         bput(c, 0x45);
         bput(c, 0x04); bput(c, 0x40);
@@ -1923,6 +1922,9 @@ static int emit_op(Buf *c, const JitOp *op, uint32_t next_pc)
         }
         emit_set_c(c);
         bput(c, 0x0B);
+        /* Writing a register reuses local 2, the amount. */
+        bput(c, 0x20); buleb(c, 5);
+        emit_set_r(c, op->rd);
         bput(c, 0x20); buleb(c, 5);
         emit_flags_nz(c);
         break;
@@ -2074,7 +2076,7 @@ static int emit_op(Buf *c, const JitOp *op, uint32_t next_pc)
     case OP_DP_IMM: {
         int opc = op->cond & 0xF;
         int s = (op->cond >> 4) & 1;
-        if (opc == 2) {
+        if (opc == 2 && op->rn == 15) { /* MOV; with a register it is ORR */
             bput(c, 0x41); bsleb(c, (int32_t)op->imm);
         } else if (opc == 3 && op->rn == 15) {
             bput(c, 0x41); bsleb(c, (int32_t)~op->imm);
@@ -2091,6 +2093,8 @@ static int emit_op(Buf *c, const JitOp *op, uint32_t next_pc)
                 bput(c, 0x41); bsleb(c, -1);
                 bput(c, 0x73);
                 bput(c, 0x71);
+            } else if (opc == 2) {
+                bput(c, 0x72);
             } else if (opc == 3) {
                 bput(c, 0x41); bsleb(c, -1);
                 bput(c, 0x73);
@@ -2104,19 +2108,25 @@ static int emit_op(Buf *c, const JitOp *op, uint32_t next_pc)
             else
                 return -1;
         }
-        if (s && (opc == 8 || opc == 13)) {
+        if (s && (opc == 8 || opc == 13 || opc == 14)) {
+            /* Flags first: rd may be rn. They leave the result in local 5. */
             bput(c, 0x21); buleb(c, 5);
-            if (op->rd != 15) {
-                bput(c, 0x20); buleb(c, 5);
-                emit_set_r(c, op->rd);
+            if (opc == 14) {
+                bput(c, 0x41); bsleb(c, (int32_t)op->imm);
+                emit_get_r(c, op->rn);
+            } else {
+                emit_get_r(c, op->rn);
+                bput(c, 0x41); bsleb(c, (int32_t)op->imm);
             }
-            emit_get_r(c, op->rn);
-            bput(c, 0x41); bsleb(c, (int32_t)op->imm);
             bput(c, 0x20); buleb(c, 5);
             if (opc == 8)
                 emit_flags_add(c);
             else
                 emit_flags_sub(c);
+            if (op->rd != 15) {
+                bput(c, 0x20); buleb(c, 5);
+                emit_set_r(c, op->rd);
+            }
         } else if (s) {
             bput(c, 0x21); buleb(c, 5);
             if (op->rd != 15) {
@@ -2141,10 +2151,13 @@ static int emit_op(Buf *c, const JitOp *op, uint32_t next_pc)
         emit_get_r(c, op->rm);
         if (type == 0 && amount)
             { bput(c, 0x41); bsleb(c, amount); bput(c, 0x74); }
+        /* Wasm shifts by the amount modulo 32. */
+        else if (type == 1 && amount == 32)
+            { bput(c, 0x41); bsleb(c, 0); bput(c, 0x71); }
         else if (type == 1)
             { bput(c, 0x41); bsleb(c, amount); bput(c, 0x76); }
         else if (type == 2)
-            { bput(c, 0x41); bsleb(c, amount); bput(c, 0x75); }
+            { bput(c, 0x41); bsleb(c, amount == 32 ? 31 : amount); bput(c, 0x75); }
         if (opc != 2 || op->rn != 15) {
             bput(c, 0x21); buleb(c, 2);
             emit_get_r(c, op->rn);
@@ -2604,6 +2617,10 @@ int kf_jit_run(KfInterp *m, int count)
 #endif
     while (done < count) {
         kfi_service_exc_return(m);
+        if (kfi_spi_fast(m)) {
+            done++;
+            continue;
+        }
         uint32_t pc = cpu->r[15] & ~1u;
         JitBlock *block = lookup(pc);
 #ifdef __EMSCRIPTEN__
@@ -2634,6 +2651,10 @@ int kf_jit_run(KfInterp *m, int count)
                     /* Stay in compiled code while the next PC is already translated. */
                     while (done < count) {
                         kfi_service_exc_return(m);
+                        if (kfi_spi_fast(m)) {
+                            done++;
+                            break;
+                        }
                         if ((cpu->xpsr & 0x0600FC00u) != 0)
                             break;
                         JitBlock *next = lookup(cpu->r[15] & ~1u);

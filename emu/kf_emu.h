@@ -13,6 +13,9 @@ extern "C" {
 #define KF_LED_COUNT 24
 #define KF_AUDIO_FRAMES 48
 #define KF_SAMPLE_RATE 48000
+#define KF_SIDECHAIN_MAGIC_ADDR 0x30007F00u
+#define KF_SIDECHAIN_BUF_ADDR 0x30007F04u
+#define KF_SIDECHAIN_MAGIC 0x4B463353u
 
 typedef struct KfMachine KfMachine;
 
@@ -26,6 +29,7 @@ int kf_load_file(KfMachine *m, const char *path);
 void kf_set_knob(KfMachine *m, int index, float value);
 void kf_set_button(KfMachine *m, int index, int pressed);
 void kf_set_footswitch(KfMachine *m, int index, int pressed);
+void kf_set_sidechain(KfMachine *m, const float *samples, int frames);
 
 /* Run boot firmware until audio+TFT are live, or hw.Init() SPI traffic appears. */
 int kf_boot(KfMachine *m);

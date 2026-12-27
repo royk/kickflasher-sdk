@@ -85,6 +85,11 @@ class Kickflasher
 
     float GetKnobValue(Knob k);
 
+    /** Latest IN 3 sample for this audio block, in [-1, 1]. */
+    float GetSidechain() const;
+    /** IN 3 sample at frame index in the current audio block. */
+    float GetSidechain(size_t index) const;
+
     void ClearLeds();
     void UpdateLeds();
     void SetRingLed(Ring ring, int pixel, uint8_t r, uint8_t g, uint8_t b);
@@ -93,6 +98,7 @@ class Kickflasher
     daisy::DaisySeed      seed;
     daisy::AnalogControl  knob1, knob2, knob3, knob4;
     daisy::AnalogControl* knobs[KNOB_LAST];
+    daisy::AnalogControl  sidechain;
     daisy::Switch         button1, button2, button3, button4;
     daisy::Switch*        buttons[BUTTON_LAST];
     daisy::Switch         footswitch1, footswitch2;
@@ -109,6 +115,18 @@ class Kickflasher
     void InitDisplay();
     void InitRings();
     void InitMidi();
+    void CaptureSidechain(size_t size);
+
+    float sidechain_buf[48];
+    static Kickflasher* active_;
+    static daisy::AudioHandle::AudioCallback user_cb_;
+    static daisy::AudioHandle::InterleavingAudioCallback user_icb_;
+    static void AudioHook(daisy::AudioHandle::InputBuffer in,
+                          daisy::AudioHandle::OutputBuffer out,
+                          size_t size);
+    static void AudioHookInterleaved(daisy::AudioHandle::InterleavingInputBuffer in,
+                                     daisy::AudioHandle::InterleavingOutputBuffer out,
+                                     size_t size);
 };
 
 } // namespace kickflasher

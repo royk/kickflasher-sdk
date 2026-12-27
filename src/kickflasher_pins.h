@@ -15,7 +15,7 @@ namespace kickflasher
 
     Reserved on purpose:
     - D11 / D12  I2C1
-    - D20 / D21  leftover ADC (A5 / A6)
+    - D21        leftover ADC (A6)
     - D22 / D23  DAC
     - D24–D28    SAI2
     - D29 / D30  USB HS
@@ -26,6 +26,9 @@ constexpr daisy::Pin pin_knob_1 = daisy::seed::D15; // A0
 constexpr daisy::Pin pin_knob_2 = daisy::seed::D16; // A1
 constexpr daisy::Pin pin_knob_3 = daisy::seed::D17; // A2
 constexpr daisy::Pin pin_knob_4 = daisy::seed::D18; // A3
+
+// IN 3 sidechain. Seed codec is stereo, so this jack is ADC A5.
+constexpr daisy::Pin pin_sidechain = daisy::seed::D20; // A5
 
 // Four tactile buttons. D2 is skipped because SPI3_SCK drives the rings.
 constexpr daisy::Pin pin_button_1 = daisy::seed::D0;

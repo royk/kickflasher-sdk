@@ -15,6 +15,7 @@ schematic replaces the guesses.
 - 2" IPS TFT, assumed ST7789 240x320, used as 320x240 landscape
 - USB MIDI on the Seed USB-C port
 - Stereo audio on the Seed codec (no extra pins)
+- IN 3 sidechain on leftover ADC A5
 
 ## Assignments
 
@@ -24,6 +25,7 @@ schematic replaces the guesses.
 | Knob 2 | D16 / A1 | ADC |
 | Knob 3 | D17 / A2 | ADC |
 | Knob 4 | D18 / A3 | ADC |
+| IN 3 sidechain | D20 / A5 | Extra ADC. The Seed codec is stereo |
 | Button 1 | D0 | GPIO, active low, internal pull-up |
 | Button 2 | D1 | GPIO |
 | Button 3 | D3 | GPIO. D2 is SPI3 clock for the rings |
@@ -39,7 +41,7 @@ schematic replaces the guesses.
 | Ring SPI SCK | D2 | SPI3 SCK. The clock is not wired to the LEDs |
 | Ring data | D6 | SPI3 MOSI, WS2812 bitstream |
 | I2C SCL / SDA | D11 / D12 | Left free |
-| Extra ADC | D20 / D21 | Left free |
+| Extra ADC | D21 | Left free |
 | DAC | D22 / D23 | Left free |
 | SAI2 | D24–D28 | Left free |
 | USB HS | D29 / D30 | Left free |
