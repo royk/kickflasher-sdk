@@ -1,0 +1,290 @@
+/* Fast stock-firmware checks for the native Kickflasher emulator.
+ *
+ * Reuses kf_boot and the same settled-framebuffer hash as kf_jit_boot.
+ * One process: boot, Drive hash, 220 Hz tone, Next FX, knob sweep.
+ */
+
+#include "kf_emu.h"
+
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+
+#define DRIVE_HASH 0x502c4a4fu
+#define TONE_HZ 220.f
+#define TONE_BLOCKS 300
+#define TONE_SKIP_FRAMES 960
+#define NEXT_FX_IDLE_STEPS 250
+#define KNOB_SWEEP_STEPS 20
+
+static double now_sec(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (double)ts.tv_sec + (double)ts.tv_nsec / 1e9;
+}
+
+static uint32_t fb_hash(KfMachine *m)
+{
+    const uint16_t *fb = kf_framebuffer(m);
+    uint32_t hash = 2166136261u;
+    if (!fb)
+        return 0;
+    for (int i = 0; i < KF_FB_PIXELS; i++) {
+        hash ^= fb[i];
+        hash *= 16777619u;
+    }
+    return hash;
+}
+
+static int settle_drive(KfMachine *m)
+{
+    for (int i = 0; i < 400; i++) {
+        uint32_t pc = kf_pc(m);
+        if (pc >= 0x080082b8u && pc <= 0x080082e2u && kf_fb_nonzero(m) == KF_FB_PIXELS)
+            return 0;
+        if (kf_run_slice(m, 80000) != 0)
+            return -1;
+    }
+    return kf_fb_nonzero(m) == KF_FB_PIXELS ? 0 : -1;
+}
+
+static int fail(const char *name, const char *detail)
+{
+    printf("FAIL %s: %s\n", name, detail);
+    return 1;
+}
+
+static double goertzel(const float *sig, int n, float freq)
+{
+    double w = 2.0 * 3.141592653589793 * (double)freq / (double)KF_SAMPLE_RATE;
+    double coeff = 2.0 * cos(w);
+    double s1 = 0.0, s2 = 0.0;
+    for (int i = 0; i < n; i++) {
+        double s0 = (double)sig[i] + coeff * s1 - s2;
+        s2 = s1;
+        s1 = s0;
+    }
+    return s1 * s1 + s2 * s2 - coeff * s1 * s2;
+}
+
+static int check_boot_and_drive(KfMachine *m)
+{
+    double t0 = now_sec();
+    if (kf_boot(m) != 0) {
+        char buf[160];
+        snprintf(buf, sizeof(buf), "%s pc=0x%08x audio=%d spi1=%d fb=%d",
+                 kf_stop_reason(m) ? kf_stop_reason(m) : "unknown",
+                 kf_pc(m), kf_audio_callbacks(m), kf_spi1_bytes(m), kf_fb_nonzero(m));
+        return fail("boot", buf);
+    }
+    if (kf_audio_callbacks(m) < 8 || kf_fb_nonzero(m) < 1000 || kf_spi1_bytes(m) < 200000)
+        return fail("boot", "stock firmware did not reach audio and a drawn screen");
+    if (kf_effect_index(m) != 0)
+        return fail("boot", "stock firmware did not start on Drive");
+    if (settle_drive(m) != 0)
+        return fail("drive", kf_stop_reason(m) ? kf_stop_reason(m) : "screen did not settle");
+
+    uint32_t hash = fb_hash(m);
+    printf("PASS boot audio=%d fb=%d spi1=%d effect=%d sec=%.3f\n",
+           kf_audio_callbacks(m), kf_fb_nonzero(m), kf_spi1_bytes(m),
+           kf_effect_index(m), now_sec() - t0);
+    if (hash != DRIVE_HASH) {
+        char buf[80];
+        snprintf(buf, sizeof(buf), "settled hash %08x, expected %08x", hash, DRIVE_HASH);
+        return fail("drive", buf);
+    }
+    printf("PASS drive hash=%08x\n", hash);
+    return 0;
+}
+
+static int check_tone(KfMachine *m)
+{
+    float in[KF_AUDIO_FRAMES * 2];
+    float out[KF_AUDIO_FRAMES * 2];
+    int frames = TONE_BLOCKS * KF_AUDIO_FRAMES;
+    float *left = calloc((size_t)frames, sizeof(float));
+    double phase = 0.0;
+    double t0 = now_sec();
+    int start = kf_audio_callbacks(m);
+
+    if (!left)
+        return fail("tone", "out of memory");
+    if (kf_effect_index(m) != 0) {
+        free(left);
+        return fail("tone", "expected Drive before the 220 Hz check");
+    }
+
+    for (int i = 0; i < TONE_BLOCKS; i++) {
+        for (int f = 0; f < KF_AUDIO_FRAMES; f++) {
+            float s = 0.2f * sinf((float)phase);
+            in[f * 2] = s;
+            in[f * 2 + 1] = s;
+            phase += 2.0 * 3.141592653589793 * TONE_HZ / KF_SAMPLE_RATE;
+        }
+        if (kf_run_audio_block(m, in, out, KF_AUDIO_FRAMES) != 0) {
+            free(left);
+            return fail("tone", kf_stop_reason(m) ? kf_stop_reason(m) : "audio block failed");
+        }
+        for (int f = 0; f < KF_AUDIO_FRAMES; f++)
+            left[i * KF_AUDIO_FRAMES + f] = out[f * 2];
+    }
+
+    if (kf_audio_callbacks(m) <= start) {
+        free(left);
+        return fail("tone", "emulator stopped producing audio callbacks");
+    }
+
+    int n = frames - TONE_SKIP_FRAMES;
+    const float *x = left + TONE_SKIP_FRAMES;
+    double sumsq = 0.0;
+    float peak = 0.f;
+    for (int i = 0; i < n; i++) {
+        float v = x[i];
+        if (!isfinite(v)) {
+            free(left);
+            return fail("tone", "output contained NaN or Inf");
+        }
+        sumsq += (double)v * (double)v;
+        if (fabsf(v) > peak)
+            peak = fabsf(v);
+    }
+    double rms = sqrt(sumsq / (double)n);
+    if (rms < 0.02 || peak < 0.04) {
+        char buf[80];
+        snprintf(buf, sizeof(buf), "near silence rms=%.4f peak=%.4f", rms, peak);
+        free(left);
+        return fail("tone", buf);
+    }
+
+    int best_hz = 0;
+    double best = -1.0;
+    for (int hz = 180; hz <= 260; hz++) {
+        double p = goertzel(x, n, (float)hz);
+        if (p > best) {
+            best = p;
+            best_hz = hz;
+        }
+    }
+    double p220 = goertzel(x, n, 220.f);
+    double p110 = goertzel(x, n, 110.f);
+    free(left);
+
+    if (best_hz < 210 || best_hz > 230 || p220 < p110 * 8.0) {
+        char buf[120];
+        snprintf(buf, sizeof(buf), "peak %d Hz rms=%.4f, expected near 220 Hz", best_hz, rms);
+        return fail("tone", buf);
+    }
+    printf("PASS tone hz=%d rms=%.4f peak=%.4f sec=%.3f\n", best_hz, rms, peak, now_sec() - t0);
+    return 0;
+}
+
+static int check_next_fx(KfMachine *m)
+{
+    double t0 = now_sec();
+    kf_set_button(m, 1, 1);
+    for (int i = 0; i < NEXT_FX_IDLE_STEPS; i++) {
+        if (kf_run_idle(m, 20000) != 0) {
+            kf_set_button(m, 1, 0);
+            return fail("next-fx", kf_stop_reason(m) ? kf_stop_reason(m) : "emulator stopped");
+        }
+        if (kf_effect_index(m) == 1)
+            break;
+    }
+    kf_set_button(m, 1, 0);
+    if (kf_run_idle(m, 40000) != 0)
+        return fail("next-fx", kf_stop_reason(m) ? kf_stop_reason(m) : "emulator stopped after release");
+    if (kf_effect_index(m) != 1) {
+        char buf[80];
+        snprintf(buf, sizeof(buf), "effect_index=%d, expected Tremolo", kf_effect_index(m));
+        return fail("next-fx", buf);
+    }
+    printf("PASS next-fx effect=%d hash=%08x sec=%.3f\n",
+           kf_effect_index(m), fb_hash(m), now_sec() - t0);
+    return 0;
+}
+
+static int pump_audio(KfMachine *m, int blocks)
+{
+    float in[KF_AUDIO_FRAMES * 2] = {0};
+    float out[KF_AUDIO_FRAMES * 2];
+    for (int i = 0; i < blocks; i++) {
+        if (kf_run_audio_block(m, in, out, KF_AUDIO_FRAMES) != 0)
+            return -1;
+    }
+    return 0;
+}
+
+static int check_knobs(KfMachine *m)
+{
+    double t0 = now_sec();
+    int start = kf_audio_callbacks(m);
+    uint32_t hash_before = fb_hash(m);
+
+    for (int step = 0; step <= KNOB_SWEEP_STEPS; step++) {
+        float v = (float)step / (float)KNOB_SWEEP_STEPS;
+        for (int k = 0; k < 4; k++)
+            kf_set_knob(m, k, v);
+        if (pump_audio(m, 8) != 0)
+            return fail("knobs", kf_stop_reason(m) ? kf_stop_reason(m) : "emulator froze");
+    }
+    for (int step = KNOB_SWEEP_STEPS; step >= 0; step--) {
+        float v = (float)step / (float)KNOB_SWEEP_STEPS;
+        kf_set_knob(m, 0, v);
+        if (pump_audio(m, 4) != 0)
+            return fail("knobs", kf_stop_reason(m) ? kf_stop_reason(m) : "emulator froze");
+    }
+
+    int got = kf_audio_callbacks(m) - start;
+    if (got < 8)
+        return fail("knobs", "audio callbacks stopped during the sweep");
+    printf("PASS knobs callbacks=%d hash=%08x->%08x sec=%.3f\n",
+           got, hash_before, fb_hash(m), now_sec() - t0);
+    return 0;
+}
+
+int main(int argc, char **argv)
+{
+    const char *elf = "firmware/build/Kickflasher.elf";
+    int wasm_note = 0;
+    for (int i = 1; i < argc; i++) {
+        if (!strcmp(argv[i], "--elf") && i + 1 < argc)
+            elf = argv[++i];
+        else if (!strcmp(argv[i], "--wasm-skipped"))
+            wasm_note = 1;
+        else {
+            fprintf(stderr, "usage: %s [--elf file]\n", argv[0]);
+            return 2;
+        }
+    }
+
+    setvbuf(stdout, NULL, _IONBF, 0);
+    double t0 = now_sec();
+    KfMachine *m = kf_create();
+    if (!m) {
+        fprintf(stderr, "failed to create machine\n");
+        return 1;
+    }
+    if (kf_load_file(m, elf) != 0) {
+        fprintf(stderr, "load failed: %s\n", elf);
+        kf_destroy(m);
+        return 1;
+    }
+
+    int rc = 0;
+    rc |= check_boot_and_drive(m);
+    if (rc == 0)
+        rc |= check_tone(m);
+    if (rc == 0)
+        rc |= check_next_fx(m);
+    if (rc == 0)
+        rc |= check_knobs(m);
+
+    kf_destroy(m);
+    if (wasm_note)
+        printf("SKIP wasm: browser/Wasm artifacts missing or Node unavailable\n");
+    printf("%s total_sec=%.3f\n", rc == 0 ? "PASS" : "FAIL", now_sec() - t0);
+    return rc == 0 ? 0 : 1;
+}

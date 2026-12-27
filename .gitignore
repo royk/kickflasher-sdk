@@ -26,6 +26,10 @@ emu/.venv/
 emu/__pycache__/
 **/__pycache__/
 emu/kf_emu_native
+emu/kf_check
+emu/kf_diff
+emu/kf_interp_boot
+emu/kf_boot_diff
 emu/.unicorn-src/
 emu/.unicorn-wasm/
 emu/web/node_modules/

@@ -226,6 +226,7 @@ The emulator panel shows the SDRAM framebuffer, not a decoded ST7789 stream.
 - `emu/kf_emu_native --elf ...` exits 0 after `hw.Init()`
 - `--ppm` image matches the intended screen when the firmware draws
 - Audio firmware can be checked with `--tone` and `--wav-out`
+- After an SDK or emulator change, `emu/check.sh` is the standing stock-firmware check
 - No edits under `src/`, `emu/`, `libDaisy/`, or `DaisySP/` unless the user asked to change the SDK itself
 - No invented pins, APIs, or emulator flags
 

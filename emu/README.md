@@ -27,6 +27,19 @@ TFT and rings, or until audio callbacks and a drawn framebuffer appear.
 Stock firmware still draws the Drive screen. `--ppm` writes that
 framebuffer as a 320x240 image.
 
+## Standing checks
+
+After an SDK or emulator change, run:
+
+```
+emu/check.sh
+```
+
+That rebuilds the native core, boots stock firmware, and checks the settled
+Drive screen hash `502c4a4f`, a 220 Hz tone, Next FX to Tremolo, and a knob
+sweep. The same script also boots the existing Wasm JIT runner when Node and
+`emu/web/kf_jit.js` are already present. It does not rebuild Wasm.
+
 ## Native core
 
 `emu/kf_emu.c` is the same machine behind a small C ABI in `emu/kf_emu.h`:

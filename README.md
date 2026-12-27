@@ -117,6 +117,9 @@ The Python runner is the debug oracle. The native core is the fast path. The
 browser page at `emu/web/` runs that core as WebAssembly. See
 [emu/README.md](emu/README.md).
 
+After an SDK or emulator change, run `emu/check.sh`. That is the standing
+check for stock boot, the Drive screen, Next FX, knobs, and the 220 Hz tone.
+
 ## First firmware
 
 ```cpp
