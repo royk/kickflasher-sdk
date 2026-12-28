@@ -15,6 +15,7 @@ schematic freezes the wiring. Details live in [docs/pinout.md](docs/pinout.md).
 - Daisy Seed 3, 480 MHz, 32-bit stereo, 64 MB SDRAM
 - 2 in / 2 out on the Seed codec, plus IN 3 sidechain on ADC A5
 - USB-C for MIDI and flashing
+- MIDI IN and MIDI OUT jacks (MIDI OUT is not used yet)
 - 4 knobs, 4 buttons, 2 footswitches
 - 2" IPS TFT (assumed ST7789, 320x240 landscape)
 - 2 RGB LED rings (assumed WS2812, 12 pixels each)
@@ -24,7 +25,8 @@ schematic freezes the wiring. Details live in [docs/pinout.md](docs/pinout.md).
 ```
 src/                  Board class, pin map, TFT, rings
 firmware/             Stock Drive + Tremolo firmware
-examples/             Blink, Controls, Passthrough, Screen, Midi, Sidechain
+examples/             Blink, Controls, Passthrough, Screen, Midi, Sidechain,
+                      HothouseController (a Hothouse as a controller for the emulator)
 libDaisy/             Submodule
 DaisySP/              Submodule
 docs/pinout.md        Proposed Seed pin map
@@ -138,8 +140,9 @@ Flashing such an image with the BOOT button replaces the bootloader.
 
 ## Stock firmware
 
-`firmware/` is the image a clone can flash as-is. It runs three
-effects: Drive, Tremolo, and Ducker, a compressor keyed from IN 3. The four knobs edit the four parameters on the current
+`firmware/` is the image a clone can flash as-is. It runs four
+effects: Drive, Tremolo, Ducker, a compressor keyed from IN 3, and Freeze, an overdub
+loop that can freeze the last bars you played. The four knobs edit the four parameters on the current
 screen. The left two buttons change effect. The right two buttons change
 parameter screen. Details are in [firmware/README.md](firmware/README.md).
 
@@ -212,6 +215,21 @@ screen still blocks that loop for about 100 ms. For quick buttons, call
 keep `Update()`, `UpdateRect()`, and `UpdateLeds()` out of the audio
 callback.
 
+The MIDI IN jack is read just before every audio callback, so read its events there:
+
+```
+static void AudioCallback(AudioHandle::InputBuffer in, AudioHandle::OutputBuffer out, size_t size)
+{
+    while(hw.midi_jack.HasEvents())
+    {
+        MidiEvent event = hw.midi_jack.PopEvent();
+        if(event.type == SystemRealTime && event.srt_type == TimingClock)
+            tick(); // 24 per beat
+    }
+    ...
+}
+```
+
 ## Board API
 
 The class follows Daisy Pod:
@@ -225,7 +243,7 @@ The class follows Daisy Pod:
 | — | `hw.footswitch1`, `hw.footswitch2` |
 | `hw.ProcessAllControls()` | same |
 | `hw.StartAudio()` | same |
-| `hw.midi` UART | `hw.midi` USB |
+| `hw.midi` UART | `hw.midi_jack` (MIDI IN), `hw.midi` (USB) |
 | `hw.led1`, `hw.led2` | `hw.SetRing()` / `hw.SetRingLed()` |
 | — | `hw.display` |
 

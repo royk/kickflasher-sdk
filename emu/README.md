@@ -3,7 +3,7 @@
 This runs the same `Kickflasher.elf` or `.bin` the Daisy would flash. It
 emulates the STM32H750 Cortex-M7 and the peripherals libDaisy touches at
 boot: clocks, SysTick, QSPI, SDRAM, SAI DMA audio, ADC knobs, GPIO, and the
-SPI display and LED rings. USB MIDI is stubbed so `Init()` can return.
+SPI display, LED rings and the MIDI IN jack. USB MIDI is stubbed so `Init()` can return.
 
 No Daisy or ST-Link is required.
 
@@ -60,7 +60,7 @@ New instruction support needs a line in `kf_insn_cases.h`.
 
 The script then rebuilds the native core, boots stock firmware, and checks the
 settled Drive screen hash `502c4a4f`, a 220 Hz tone, Next FX to Tremolo, a
-knob sweep, the Ducker with a key on IN 3, and the update shortcut. It does the
+knob sweep, the Ducker with a key on IN 3, a one-bar freeze, and the update shortcut. It does the
 same with the `.bin`, and boots the Wasm JIT runner when Node is present.
 
 Each Wasm build script stores a fingerprint of its sources in `emu/web/`. When
@@ -114,7 +114,7 @@ Open `http://127.0.0.1:8777/emu/web/`. The page boots stock
 knob, button, and footswitch changes into the core. A `.bin` or `.elf` can
 be dropped on the page. The page uses a CSS pedal mock, latches a
 footswitch click, and holds a switch long enough for firmware debounce.
-IN 1 and IN 2 stay silent until Start audio, then feed the selected source
+IN 1 and IN 2 stay silent until you click Start IN 1 / 2, then feed the selected source
 (220 Hz tone, silence, a WAV file, or an audio interface) to the stereo codec.
 IN 3 is a separate sidechain source with its own Start control. Start IN 3
 feeds those samples into the firmware. Custom firmware reads them with
@@ -154,6 +154,41 @@ direct monitoring, and do not use speakers near a microphone. The page shows the
 delay the browser reports. **Measure delay with a cable** plays a pulse: connect
 an output to the input that feeds IN 1, and turn the output down first. Raise the
 safety buffer if there are dropouts.
+
+Stopping an input leaves the pedal running, so a frozen loop plays on. **Turn sound
+off** under Output silences the pedal.
+
+### MIDI clock
+
+A sequencer, drum machine or DAW can drive the pedal's MIDI IN jack. In Chrome:
+
+1. Connect its MIDI OUT to the MIDI IN of your audio interface, and make it send clock.
+   For a DAW on the same Mac, turn on the IAC Driver in Audio MIDI Setup and send the
+   clock there.
+2. Click **List MIDI inputs** and choose the input. The page remembers it.
+3. Press play on the sender. The **MIDI** jack lights up while messages arrive.
+
+Only clock, start, stop, continue and song position are passed on. The page holds them back
+as long as the browser says live sound takes to come in, so both reach the pedal together. If
+the loops still sit early or late against your drums, correct that with **Shift**.
+
+### Hothouse as a controller
+
+A Cleveland Music Co. Hothouse with a Daisy Seed can work the knobs and
+footswitches of the emulated pedal. It only sends controls: guitar and sound still go
+through the page.
+
+1. Build with `make -C examples/HothouseController`.
+2. Hold BOOT and tap RESET on the Daisy, then `make -C examples/HothouseController
+   program-dfu`. Never flash Kickflasher firmware to a Hothouse: it drives pins that
+   the Hothouse connects to its toggles and knob 4.
+3. Connect it over the Daisy's USB port and click **Connect Hothouse**, in Chrome.
+
+Knobs 1-4 and both footswitches do what they do on the pedal, and the two LEDs follow the
+rings. The buttons stay on the page. To flash it again, hold the left footswitch while
+connecting power.
+
+### WAV files
 
 WAV files on IN 1 / IN 2 and IN 3 stay in sync. **Start all inputs together**
 starts both from the beginning. The shorter one loops until the longer one ends.

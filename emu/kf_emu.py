@@ -131,6 +131,7 @@ USB_HS_BASE = 0x40040000
 USB_FS_BASE = 0x40080000
 RNG_BASE = 0x48021800
 SYSCFG_BASE = 0x58000400
+UART4_BASE = 0x40004C00
 
 GPIO_IDR = 0x10
 GPIO_ODR = 0x14
@@ -173,7 +174,7 @@ FB_ADDR = 0xC0000000
 ADC_DMA_ADDR = 0x30004140
 AUDIO_RX_ADDR = 0x30002140
 AUDIO_TX_ADDR = 0x30000140
-EFFECT_INDEX_ADDR = 0x24000E30
+EFFECT_INDEX_ADDR = 0x240049d8
 
 # Vector table of each kind of image: internal flash, BOOT_SRAM, BOOT_QSPI.
 # The Daisy bootloader starts the last two and leaves its version in backup SRAM.
@@ -467,6 +468,8 @@ class KickflasherMachine:
             return self._read_usb(addr)
         if RNG_BASE <= addr < RNG_BASE + 0x10:
             return self._read_rng(addr)
+        if addr == UART4_BASE + 0x1C:
+            return (1 << 22) | (1 << 21) | (1 << 7) | (1 << 6)
         if SYSCFG_BASE <= addr < SYSCFG_BASE + 0x400:
             if addr == SYSCFG_BASE + 0x20:
                 return self._read32(addr) | (1 << 8)
@@ -875,6 +878,15 @@ class KickflasherMachine:
         self.log(f"emulated vfp at 0x{pc:08x}")
         return True
 
+    def _finish_exception(self) -> None:
+        # See finish_exception in kf_emu.c.
+        left = 480000
+        while self.in_exception and left > 0:
+            self._emu_until(4000)
+            if self._exc_return_pending():
+                self._leave_exception()
+            left -= 4000
+
     def run_slice(self, count: int = 80000) -> None:
         self._emu_until(count)
         if self._exc_return_pending():
@@ -888,6 +900,7 @@ class KickflasherMachine:
             self._emu_until(count)
             if self._exc_return_pending():
                 self._leave_exception()
+            self._finish_exception()
         if self.pending_audio_measure and not self.in_exception:
             self._measure_audio(*self.pending_audio_measure)
             self.pending_audio_measure = None
@@ -897,6 +910,7 @@ class KickflasherMachine:
                 self._emu_until(count)
                 if self._exc_return_pending():
                     self._leave_exception()
+                self._finish_exception()
             if self.pending_audio_measure and not self.in_exception:
                 self._measure_audio(*self.pending_audio_measure)
                 self.pending_audio_measure = None

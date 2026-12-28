@@ -18,7 +18,9 @@ constexpr Rgb kFrame{44, 52, 64}, kBlack{0, 0, 0}, kRed{255, 48, 48};
 constexpr int kBeltY = 154;
 constexpr float kTallest = 72.f;
 constexpr float kOpenGap = 82.f;
-constexpr int kHeadX = 134, kHeadW = 40, kHeadH = 13;
+constexpr int kHeadX = 100, kHeadW = 40, kHeadH = 13;
+constexpr int kExit = kHeadX + kHeadW;
+constexpr int kTunnelW = 86, kTunnelH = 80;
 constexpr int kCylinderY = 34, kCylinderH = 24;
 constexpr Vec kGauge{272.f, 48.f};
 constexpr float kGaugeR = 21.f;
@@ -46,7 +48,7 @@ Vec onGauge(float v, float r) {
 float PressScene::pieceX(int i) const {
     const float part = static_cast<float>(samples_ % duck::Ducker::kSliceSamples)
                        / duck::Ducker::kSliceSamples;
-    return (i - 1 + part) * kPitch;
+    return kExit + (i - 1 + part) * kPitch;
 }
 
 void PressScene::update(float dt, const duck::Ducker& d, const PanelState& p, float threshold) {
@@ -59,26 +61,26 @@ void PressScene::update(float dt, const duck::Ducker& d, const PanelState& p, fl
     const float key = clamp01((d.keyDb() + 60.f) / 60.f);
     needle_ = key > needle_ ? key : needle_ + (key - needle_) * clamp01(9.f * dt);
 
-    // Move the audio along the belt. Slice "newest" is still being filled.
+    // Move the audio along the belt. Slice "newest" is still being filled, and is the one under the
+    // press: every slice keeps the gain it was heard with.
+    const float left = std::pow(10.f, -reduction_ / 40.f);  // 12 dB is half the height
     const uint32_t newest = samples_ / duck::Ducker::kSliceSamples;
     const int moved = static_cast<int>(std::min<uint32_t>(newest - newest_, kPieces));
     newest_ = newest;
     for (int i = kPieces - 1; i >= moved; --i) pieces_[i] = pieces_[i - moved];
     for (int i = 0; i <= moved && i < kPieces; ++i) {
-        const float h = newest >= static_cast<uint32_t>(i) ? heightOf(d.slice(newest - i)) : 0.f;
-        pieces_[i] = {h, h};
+        pieces_[i].raw = newest >= static_cast<uint32_t>(i) ? heightOf(d.slice(newest - i)) : 0.f;
+        if (i < moved) pieces_[i].left = left;
     }
+    pieces_[0].left = std::min(pieces_[0].left, left);
+    raw_ = std::max(pieces_[0].raw, pieces_[1].raw);
 
-    // The press rests on the audio below it and pushes it down by the gain reduction: 12 dB is
-    // half the height. The head follows the gain directly, so it moves in time with the sound.
-    float below = 0.f;
-    for (int i = 0; i < kPieces; ++i) {
-        const float x = pieceX(i);
-        if (x + kPitch > kHeadX && x < kHeadX + kHeadW) below = std::max(below, pieces_[i].raw);
-    }
+    // The press rests on the audio below it. The head follows the gain directly, so it moves in
+    // time with the sound.
+    const float below = raw_;
     contact_ += (std::max(below, 14.f) - contact_) * clamp01(12.f * dt);
     const float touch = clamp01(reduction_ / 1.5f);
-    const float squeezed = std::max(3.f, contact_ * std::pow(10.f, -reduction_ / 40.f));
+    const float squeezed = std::max(3.f, contact_ * left);
     const float gap = lerp(kOpenGap, squeezed, touch);
     if (gap_ - gap > 12.f)
         for (int side = 0; side < 2; ++side)
@@ -90,11 +92,6 @@ void PressScene::update(float dt, const duck::Ducker& d, const PanelState& p, fl
                 f.age = 0.f;
             }
     gap_ = gap;
-    for (Piece& piece : pieces_) {
-        const float x = pieceX(static_cast<int>(&piece - pieces_));
-        if (touch > 0.f && x + kPitch > kHeadX && x < kHeadX + kHeadW)
-            piece.height = std::min(piece.height, gap_);
-    }
     for (Puff& f : puffs_) {
         if (f.age >= 1.f) continue;
         f.age += dt * 2.4f;
@@ -134,15 +131,34 @@ void PressScene::drawBelt(Canvas& g) const {
 }
 
 void PressScene::drawAudio(Canvas& g) const {
-    for (int i = 0; i < kPieces; ++i) {
-        const Piece& p = pieces_[i];
-        const int h = static_cast<int>(p.height + 0.5f);
-        if (h < 1) continue;
-        const int x = static_cast<int>(std::floor(pieceX(i)));
-        const float squeeze = p.raw > 1.f ? 1.f - p.height / p.raw : 0.f;
-        const Rgb c = mix(kCyan, kHot, squeeze * 2.2f);
-        g.rect(x, kBeltY - h, kPitch - 1, h, c);
-        g.rect(x, kBeltY - h, kPitch - 1, std::min(h, 2), mix(c, {255, 255, 255}, 0.45f));
+    const auto block = [&](int x, int w, float raw, float height) {
+        const int h = static_cast<int>(height + 0.5f);
+        if (h < 1) return;
+        const Rgb c = mix(kCyan, kHot, raw > 1.f ? (1.f - height / raw) * 2.2f : 0.f);
+        g.rect(x, kBeltY - h, w, h, c);
+        g.rect(x, kBeltY - h, w, std::min(h, 2), mix(c, {255, 255, 255}, 0.45f));
+    };
+    for (int i = 0; i < kPieces; ++i)
+        block(static_cast<int>(std::floor(pieceX(i))), kPitch - 1, pieces_[i].raw,
+              pieces_[i].raw * pieces_[i].left);
+    // Under the press: one block, coming out of the tunnel.
+    g.rect(kTunnelW, 0, kExit - kTunnelW, kBeltY, kBlack);
+    block(kTunnelW, kExit - kTunnelW, raw_, std::min(raw_, gap_));
+}
+
+void PressScene::drawTunnel(Canvas& g) const {
+    const int top = kBeltY - kTunnelH;
+    g.rect(0, top, kTunnelW, kTunnelH, kFrame);
+    g.rect(0, top, kTunnelW, 2, kSteelDark);
+    g.rect(kTunnelW - 5, top, 5, kTunnelH, kSteelDark);
+    for (int y = top + 8; y < kBeltY; y += 21) g.rect(kTunnelW - 4, y, 3, 3, kSteel);
+    // Arrows light up with the sound going in.
+    const float level = raw_ / kTallest;
+    for (int i = 0; i < 3; ++i) {
+        const Rgb c = mix(kDark, kCyan, level * 3.f - i);
+        const Vec tip{32.f + 18.f * i, kBeltY - 38.f};
+        g.line(tip + Vec{-9.f, -11.f}, tip, 4.f, c);
+        g.line(tip + Vec{-9.f, 11.f}, tip, 4.f, c);
     }
 }
 
@@ -169,7 +185,7 @@ void PressScene::drawPress(Canvas& g) const {
     g.rect(kMid - 9, kCylinderY + 3, 18, kCylinderH - 6, kDark);
     g.rect(kMid - 9, kCylinderY + 3, 18, oil, kHot);
     Vec from{kMid + 13.f, kCylinderY + 5.f};
-    const Vec bend{226.f, 84.f}, to{kGauge.x - kGaugeR + 1.f, kGauge.y + 8.f};
+    const Vec bend{205.f, 88.f}, to{kGauge.x - kGaugeR + 1.f, kGauge.y + 8.f};
     Vec last = from;
     for (int i = 1; i <= 10; ++i) {
         const float t = i / 10.f;
@@ -227,6 +243,7 @@ void PressScene::draw(Canvas& g) const {
     g.setFade(fade_ * 0.85f);
     drawAudio(g);
     drawBelt(g);
+    drawTunnel(g);
     drawPress(g);
     drawGauge(g);
     g.setFade(0.f);

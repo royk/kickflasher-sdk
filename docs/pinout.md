@@ -14,6 +14,7 @@ schematic replaces the guesses.
 - 2 RGB LED rings
 - 2" IPS TFT, assumed ST7789 240x320, used as 320x240 landscape
 - USB MIDI on the Seed USB-C port
+- MIDI IN and MIDI OUT jacks
 - Stereo audio on the Seed codec (no extra pins)
 - IN 3 sidechain on leftover ADC A5
 
@@ -40,7 +41,7 @@ schematic replaces the guesses.
 | TFT backlight | D19 | GPIO, high = on |
 | Ring SPI SCK | D2 | SPI3 SCK. The clock is not wired to the LEDs |
 | Ring data | D6 | SPI3 MOSI, WS2812 bitstream |
-| I2C SCL / SDA | D11 / D12 | Left free |
+| MIDI IN / OUT | D11 / D12 | UART4 RX / TX. MIDI IN needs an optocoupler. MIDI OUT is not used yet |
 | Extra ADC | D21 | Left free |
 | DAC | D22 / D23 | Left free |
 | SAI2 | D24–D28 | Left free |

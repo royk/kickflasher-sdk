@@ -51,6 +51,8 @@
 #define SPI1_BASE 0x40013000u
 #define SPI3_BASE 0x40003C00u
 #define TIM2_BASE 0x40000000u
+#define UART4_BASE 0x40004C00u
+#define MIDI_QUEUE 256
 #define DMA1_BASE 0x40020000u
 #define ADC1_BASE 0x40022000u
 #define SAI1_BASE 0x40015800u
@@ -81,6 +83,8 @@
 
 #define SLICE_INSNS 80000
 #define RUN_SLICE_INSNS 12000
+#define HANDLER_INSNS 480000
+#define HANDLER_STEP 4000
 #define MAX_RAM_BLOCKS 64
 #define RING_BYTES_PER_LED 12
 #define RING_RESET_BYTES 32
@@ -108,6 +112,8 @@ struct KfMachine {
     int buttons[4];
     int feet[2];
     float host_in3[KF_AUDIO_FRAMES];
+    uint8_t midi[MIDI_QUEUE]; /* bytes waiting in UART4 */
+    unsigned midi_first, midi_count;
     int in_exception;
     int pending_exc_return;
     int pending_audio;
@@ -374,6 +380,18 @@ static int mmio_read(KfMachine *m, uint32_t addr, uint32_t *out)
     /* SAI block SR. HAL waits until TX FIFO is not empty after DMA start. */
     if (addr == SAI1_BASE + 0x18u || addr == SAI1_BASE + 0x38u) {
         *out = (mem_read32(m, addr) & ~0x00070000u) | 0x00030000u;
+        return 1;
+    }
+    if (addr == UART4_BASE + 0x1C) { /* ISR: ready to send, and maybe a byte */
+        *out = (1u << 22) | (1u << 21) | (1u << 7) | (1u << 6) | (m->midi_count ? 1u << 5 : 0u);
+        return 1;
+    }
+    if (addr == UART4_BASE + 0x24) { /* RDR */
+        *out = m->midi_count ? m->midi[m->midi_first] : 0;
+        if (m->midi_count) {
+            m->midi_first = (m->midi_first + 1) % MIDI_QUEUE;
+            m->midi_count--;
+        }
         return 1;
     }
     if (addr >= TIM2_BASE && addr < TIM2_BASE + 0x70) {
@@ -995,6 +1013,7 @@ KfMachine *kf_create(void)
     uc_hook_add(m->mu, &hook, UC_HOOK_MEM_UNMAPPED, (void *)hook_unmapped, m, 1, 0);
     const uint32_t hook_ranges[][2] = {
         {TIM2_BASE, TIM2_BASE + 0x70u},
+        {UART4_BASE, UART4_BASE + 0x30u},
         {SPI3_BASE, SPI3_BASE + 0x400u},
         {SPI1_BASE, SPI1_BASE + 0x400u},
         {DMA1_BASE, DMA1_BASE + 0x400u},
@@ -1116,6 +1135,19 @@ void kf_set_sidechain(KfMachine *m, const float *samples, int frames)
     memcpy(m->host_in3, samples, (size_t)frames * sizeof(float));
 }
 
+/* A slice is far shorter than the chip's 480000 cycles per audio block. A long
+ * audio callback must not use up the main loop's share of it. */
+static int finish_exception(KfMachine *m)
+{
+    for (int left = HANDLER_INSNS; m->in_exception && left > 0; left -= HANDLER_STEP) {
+        if (emu_until(m, HANDLER_STEP) != 0)
+            return -1;
+        if (exc_return_pending(m))
+            leave_exception(m);
+    }
+    return 0;
+}
+
 int kf_run_slice(KfMachine *m, int slice_insns)
 {
     if (emu_until(m, slice_insns) != 0)
@@ -1130,6 +1162,8 @@ int kf_run_slice(KfMachine *m, int slice_insns)
             return -1;
         if (exc_return_pending(m))
             leave_exception(m);
+        if (finish_exception(m) != 0)
+            return -1;
     }
     if (m->pending_audio && !m->in_exception) {
         capture_audio_tx(m, m->pending_audio_offset, m->pending_audio_words);
@@ -1142,6 +1176,8 @@ int kf_run_slice(KfMachine *m, int slice_insns)
                 return -1;
             if (exc_return_pending(m))
                 leave_exception(m);
+            if (finish_exception(m) != 0)
+                return -1;
         }
         if (m->pending_audio && !m->in_exception) {
             capture_audio_tx(m, m->pending_audio_offset, m->pending_audio_words);
@@ -1179,6 +1215,12 @@ int kf_boot(KfMachine *m)
     }
     set_stop(m, "boot timed out");
     return -1;
+}
+
+void kf_midi_in(KfMachine *m, const uint8_t *bytes, int count)
+{
+    for (int i = 0; i < count && m->midi_count < MIDI_QUEUE; i++)
+        m->midi[(m->midi_first + m->midi_count++) % MIDI_QUEUE] = bytes[i];
 }
 
 int kf_run_audio_block(KfMachine *m, const float *in_lr, float *out_lr, int frames)

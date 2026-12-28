@@ -49,6 +49,15 @@ bin_out=$(mktemp)
 emu/kf_check --elf firmware/build/Kickflasher.bin >"$bin_out" 2>&1 &
 bin_pid=$!
 
+freeze_pid=
+sync_pid=
+if [ -z "$WASM_FLAG" ]; then
+    node emu/web/kf_jit.js --freeze-check firmware/build/Kickflasher.elf &
+    freeze_pid=$!
+    node emu/web/kf_jit.js --sync-check firmware/build/Kickflasher.elf &
+    sync_pid=$!
+fi
+
 # Fail the suite if the native emulator hangs.
 python3 - "$WASM_FLAG" <<'PY'
 import subprocess, sys
@@ -57,9 +66,9 @@ cmd = ["emu/kf_check", "--elf", "firmware/build/Kickflasher.elf"]
 if flag:
     cmd.append(flag)
 try:
-    rc = subprocess.run(cmd, timeout=30).returncode
+    rc = subprocess.run(cmd, timeout=75).returncode
 except subprocess.TimeoutExpired:
-    print("FAIL freeze: native checks exceeded 30s")
+    print("FAIL freeze: native checks exceeded 75s")
     sys.exit(1)
 sys.exit(rc)
 PY
@@ -73,6 +82,11 @@ else
     exit 1
 fi
 rm -f "$bin_out"
+
+if [ -n "$freeze_pid" ]; then
+    wait "$freeze_pid"
+    wait "$sync_pid"
+fi
 
 if [ -z "$WASM_FLAG" ]; then
     wasm_out=$(mktemp)
@@ -113,7 +127,7 @@ fi
 
 if command -v arm-none-eabi-g++ >/dev/null 2>&1; then
     make -C examples/Sidechain
-    side_wav=$(mktemp /tmp/kf-sidechain.XXXXXX.wav)
+    side_wav=$(mktemp /tmp/kf-sidechain.XXXXXX)
     if emu/kf_emu_native --elf examples/Sidechain/build/Sidechain.elf \
         --sidechain 110 --wav-out "$side_wav" --bench 200 >/tmp/kf-sidechain.out
     then

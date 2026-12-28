@@ -1,7 +1,9 @@
 /* Boot stock firmware on the interpreter, with the Wasm JIT when built in.
  *
  * --insn-check [cases per instruction form] [seed] compares the JIT with the
- * interpreter on random instructions instead.
+ * interpreter on random instructions instead. --freeze-check image plays the
+ * stock Freeze effect, which takes too long on the native emulator, and
+ * --sync-check image makes it follow a MIDI clock.
  */
 
 #include "kf_cpu.h"
@@ -10,6 +12,7 @@
 #include "kf_interp.h"
 #include "kf_jit.h"
 
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <time.h>
@@ -127,11 +130,163 @@ static int insn_check(int per, uint32_t seed)
     return ok ? 0 : 1;
 }
 
+/* RMS of the output while playing a 220 Hz tone. */
+static int played_ms;
+
+static double play(KfInterp *m, float level, int blocks)
+{
+    played_ms += blocks;
+    static double phase;
+    float in[96], out[96];
+    double sum = 0.0;
+    for (int i = 0; i < blocks; i++) {
+        for (int f = 0; f < 48; f++) {
+            in[f * 2] = in[f * 2 + 1] = level * (float)sin(phase);
+            phase = fmod(phase + 2.0 * 3.141592653589793 * 220.0 / 48000.0, 2.0 * 3.141592653589793);
+        }
+        if (kfi_run_audio_block(m, in, out, 48) != 0)
+            return NAN;
+        for (int f = 0; f < 48; f++)
+            sum += (double)out[f * 2] * out[f * 2];
+    }
+    return sqrt(sum / (blocks * 48));
+}
+
+static void tap(KfInterp *m, void (*set)(KfInterp *, int, int), int index)
+{
+    set(m, index, 1);
+    play(m, 0.2f, 40);
+    set(m, index, 0);
+    play(m, 0.2f, 40);
+}
+
+/* Press Freeze and stop playing. Returns when the frozen tone starts. */
+static int freeze_starts(KfInterp *m)
+{
+    tap(m, kfi_set_footswitch, 1);
+    for (int i = 0; i < 2500; i++)
+        if (play(m, 0.f, 1) > 0.05)
+            return played_ms;
+    return -1;
+}
+
+/* At 120 BPM a bar is 2 s: freeze one bar of a tone, stop playing, and it must
+ * go on alone. Then let go, and it must end. Freezing waits for the bar line. */
+static int freeze_check(const char *image)
+{
+    clock_t started = clock();
+    KfInterp *m = kfi_create();
+    if (!m || kfi_load_file(m, image) != 0 || kfi_boot(m) != 0) {
+        printf("FAIL freeze: boot failed\n");
+        return 1;
+    }
+    tap(m, kfi_set_button, 0); /* back from Drive to the last effect */
+    int effect = kfi_effect_index(m);
+    tap(m, kfi_set_button, 3);
+    kfi_set_knob(m, 0, 1.f);
+    play(m, 0.2f, 40);
+    kfi_set_knob(m, 0, 0.f); /* one bar */
+    double played = play(m, 0.2f, 2000);
+    tap(m, kfi_set_footswitch, 1);
+    play(m, 0.2f, 2000);
+    double frozen = play(m, 0.f, 500);
+    tap(m, kfi_set_footswitch, 1);
+    play(m, 0.f, 2500);
+    double after = play(m, 0.f, 200);
+    play(m, 0.2f, 2000);
+    int line = freeze_starts(m);
+    tap(m, kfi_set_footswitch, 1);
+    play(m, 0.f, 2500);
+    while ((played_ms - line) % 2000 != 300)
+        play(m, 0.2f, 1);
+    int pressed = played_ms;
+    int next = freeze_starts(m);
+    int waited = next - pressed;
+    int ok = line > 0 && abs(waited - 1700) < 5 && effect == 3 && played > 0.1 && fabs(frozen / played - 1.0) < 0.05 && after < 0.001;
+    printf("%s freeze effect=%d played=%.4f frozen=%.4f after=%.4f waited=%d/1700 sec=%.3f\n", ok ? "PASS" : "FAIL",
+           effect, played, frozen, after, waited, (double)(clock() - started) / CLOCKS_PER_SEC);
+    kfi_destroy(m);
+    return ok ? 0 : 1;
+}
+
+/* A sender at 100 BPM: a tick every 25 ms, so a bar is 2400 ms. */
+static int midi_ms = -1; /* since the start, or -1 for silence */
+
+static double play_with_clock(KfInterp *m, float level, int blocks)
+{
+    double sum = 0.0;
+    for (int i = 0; i < blocks; i++) {
+        static const uint8_t tick = 0xF8;
+        if (midi_ms >= 0 && midi_ms++ % 25 == 0)
+            kfi_midi_in(m, &tick, 1);
+        double rms = play(m, level, 1);
+        if (isnan(rms)) {
+            printf("FAIL midi-sync: no audio %d ms after the start, pc=0x%08x %s\n", midi_ms, kfi_pc(m),
+                   kfi_stop_reason(m));
+            exit(1);
+        }
+        sum += rms * rms;
+    }
+    return sqrt(sum / blocks);
+}
+
+static void send(KfInterp *m, uint8_t byte)
+{
+    kfi_midi_in(m, &byte, 1);
+}
+
+static int sync_check(const char *image)
+{
+    clock_t started = clock();
+    KfInterp *m = kfi_create();
+    if (!m || kfi_load_file(m, image) != 0 || kfi_boot(m) != 0) {
+        printf("FAIL midi-sync: boot failed\n");
+        return 1;
+    }
+    tap(m, kfi_set_button, 0);
+    tap(m, kfi_set_button, 3);
+    kfi_set_knob(m, 0, 1.f);
+    play(m, 0.2f, 40);
+    kfi_set_knob(m, 0, 0.f); /* one bar */
+    play(m, 0.2f, 700);
+
+    send(m, 0xFA); /* start: the next tick is bar 1 */
+    midi_ms = 0;
+    play_with_clock(m, 0.2f, 2400 * 3 + 500);
+    kfi_set_footswitch(m, 1, 1);
+    play_with_clock(m, 0.2f, 60);
+    kfi_set_footswitch(m, 1, 0);
+    while (midi_ms < 2400 * 5 && play_with_clock(m, 0.f, 1) < 0.05) {}
+    int frozen_at = midi_ms;
+    double frozen = play_with_clock(m, 0.f, 200);
+    send(m, 0xFC); /* stop: the loop ends */
+    play_with_clock(m, 0.f, 100);
+    double stopped = play_with_clock(m, 0.f, 1000);
+    send(m, 0xFA); /* and starts again at bar 1 */
+    midi_ms = 0;
+    play_with_clock(m, 0.f, 50);
+    double again = play_with_clock(m, 0.f, 200);
+    midi_ms = -1; /* the cable is pulled: it goes on */
+    play_with_clock(m, 0.f, 2300);
+    double alone = play_with_clock(m, 0.f, 200);
+
+    int ok = abs(frozen_at - 2400 * 4) <= 4 && frozen > 0.1 && stopped < 0.001 && again > 0.1 && alone > 0.1;
+    printf("%s midi-sync frozen_at=%d/9600 frozen=%.4f stopped=%.4f again=%.4f alone=%.4f sec=%.3f\n",
+           ok ? "PASS" : "FAIL", frozen_at, frozen, stopped, again, alone,
+           (double)(clock() - started) / CLOCKS_PER_SEC);
+    kfi_destroy(m);
+    return ok ? 0 : 1;
+}
+
 int main(int argc, char **argv)
 {
     const char *image = "firmware/build/Kickflasher.elf";
     if (argc > 1 && strcmp(argv[1], "--insn-check") == 0)
         return insn_check(argc > 2 ? atoi(argv[2]) : 60, argc > 3 ? (uint32_t)strtoul(argv[3], NULL, 0) : 1u);
+    if (argc > 1 && strcmp(argv[1], "--freeze-check") == 0)
+        return freeze_check(argc > 2 ? argv[2] : image);
+    if (argc > 1 && strcmp(argv[1], "--sync-check") == 0)
+        return sync_check(argc > 2 ? argv[2] : image);
     if (argc > 1)
         image = argv[1];
     KfInterp *m = kfi_create();

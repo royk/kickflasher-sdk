@@ -14,7 +14,6 @@ namespace kickflasher
     code, if the board lands on different pins.
 
     Reserved on purpose:
-    - D11 / D12  I2C1
     - D21        leftover ADC (A6)
     - D22 / D23  DAC
     - D24–D28    SAI2
@@ -52,6 +51,10 @@ constexpr daisy::Pin pin_tft_bl   = daisy::seed::D19;
 // WS2812 rings on SPI3 so they do not share the display bus.
 constexpr daisy::Pin pin_ring_sck  = daisy::seed::D2; // SPI3_SCK
 constexpr daisy::Pin pin_ring_data = daisy::seed::D6; // SPI3_MOSI
+
+// MIDI jacks on UART4. MIDI OUT is wired but not used yet.
+constexpr daisy::Pin pin_midi_rx = daisy::seed::D11; // UART4_RX
+constexpr daisy::Pin pin_midi_tx = daisy::seed::D12; // UART4_TX
 
 static constexpr int kKnobCount       = 4;
 static constexpr int kButtonCount     = 4;

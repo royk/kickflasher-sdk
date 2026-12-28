@@ -113,7 +113,10 @@ void Kickflasher::AudioHook(AudioHandle::InputBuffer  in,
                             size_t                    size)
 {
     if(active_)
+    {
         active_->CaptureSidechain(size);
+        active_->midi_jack.Poll();
+    }
     if(user_cb_)
         user_cb_(in, out, size);
 }
@@ -123,7 +126,10 @@ void Kickflasher::AudioHookInterleaved(AudioHandle::InterleavingInputBuffer  in,
                                        size_t                                size)
 {
     if(active_)
+    {
         active_->CaptureSidechain(size / 2);
+        active_->midi_jack.Poll();
+    }
     if(user_icb_)
         user_icb_(in, out, size);
 }
@@ -492,6 +498,7 @@ void Kickflasher::InitMidi()
     midi_config.transport_config.periph = MidiUsbTransport::Config::INTERNAL;
     midi.Init(midi_config);
     midi.StartReceive();
+    midi_jack.Init();
 }
 
 } // namespace kickflasher

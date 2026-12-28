@@ -1083,7 +1083,7 @@ static int exec_exclusive(KfCpu *cpu, uint32_t insn, uint32_t pc)
         return 0;
     }
     if ((insn & 0xFFF00FF0u) == 0xE8C00F40u || (insn & 0xFFF00FF0u) == 0xE8C00F50u) {
-        int rd = (int)((insn >> 8) & 0xF);
+        int rd = (int)(insn & 0xF); /* not where the word form has it */
         int size = ((insn >> 4) & 1) ? 2 : 1;
         uint32_t excl = cpu->r[rn];
         if (cpu->exclusive_valid && cpu->exclusive_addr == excl) {

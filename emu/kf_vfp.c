@@ -415,7 +415,7 @@ static int exec_vfp_dp(KfCpu *cpu, uint32_t insn, uint32_t pc)
         cpu->r[15] = pc + 4u;
         return 0;
     }
-    if ((hw1 & 0xFFB0u) == 0xFEB0u && (hw2 & 0x0F50u) == 0x0A40u) {
+    if ((hw1 & 0xFFB0u) == 0xFEB0u && (hw2 & 0x0E50u) == 0x0A40u) {
         int mode = (int)(hw1 & 3u);
         if (sz)
             dput(cpu, dd, vrint_f64(dget(cpu, dm), mode));

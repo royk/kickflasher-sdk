@@ -30,6 +30,8 @@ void kf_set_knob(KfMachine *m, int index, float value);
 void kf_set_button(KfMachine *m, int index, int pressed);
 void kf_set_footswitch(KfMachine *m, int index, int pressed);
 void kf_set_sidechain(KfMachine *m, const float *samples, int frames);
+/* Bytes for the MIDI IN jack. They arrive before the next audio block. */
+void kf_midi_in(KfMachine *m, const uint8_t *bytes, int count);
 
 /* Run boot firmware until audio+TFT are live, or hw.Init() SPI traffic appears. */
 int kf_boot(KfMachine *m);

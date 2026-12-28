@@ -1,13 +1,16 @@
-// Stock Kickflasher firmware: Drive, Tremolo and Ducker.
+// Stock Kickflasher firmware: Drive, Tremolo and Ducker, followed by Freeze.
 // Knobs edit the four parameters on the current screen.
 // Left two buttons change effect. Right two buttons change screen.
 // The SDK turns holding both footswitches for 1.5 s into update mode.
 #include <cmath>
 #include <cstdio>
 #include "daisysp.h"
+#include "BarClock.h"
 #include "Ducker.h"
+#include "FreezeScene.h"
 #include "PressScene.h"
 #include "kickflasher.h"
+#include "sl/FreezeLed.h"
 
 using namespace daisy;
 using namespace daisysp;
@@ -26,6 +29,7 @@ enum EffectId
     EFFECT_DRIVE,
     EFFECT_TREMOLO,
     EFFECT_DUCKER,
+    EFFECT_FREEZE,
     EFFECT_LAST
 };
 
@@ -36,6 +40,10 @@ enum
 };
 
 static constexpr float kCatchWindow = 0.03f;
+static constexpr float kKnobMoved   = 0.01f;
+static constexpr float kTapHoldMs   = 800.f;
+static constexpr int   kTempoParam  = 7;
+static constexpr int   kFadeInParam = 5, kFadeOutParam = 6;
 
 struct Param
 {
@@ -77,7 +85,24 @@ static Effect effects[EFFECT_LAST] = {
       {duck::kParams[5].name, duck::kParams[5].value},
       {duck::kParams[6].name, duck::kParams[6].value},
       {duck::kParams[7].name, duck::kParams[7].value}}},
+    {"FREEZE",
+     {{"AMOUNT", 0.50f},
+      {"BLEND", 1.00f},
+      {"LENGTH", 7.f / 9.f}, // 1 bar
+      {"HP", 0.00f},
+      {"FREEZE", 2.f / 3.f}, // 4 bars
+      {"FADE IN", 0.00f},
+      {"FADE OUT", 0.00f},
+      {"TEMPO", 0.50f}}},
 };
+// The parameters of the freeze engine, in the order above.
+static constexpr sl::ParamId kFreezeParams[] = {sl::ParamId::OverdubAmount,
+                                                sl::ParamId::BufferBlend,
+                                                sl::ParamId::OverdubLength,
+                                                sl::ParamId::OverdubHighPass,
+                                                sl::ParamId::FreezeLength,
+                                                sl::ParamId::Transition,
+                                                sl::ParamId::Transition};
 static_assert(static_cast<int>(duck::kParamCount) == static_cast<int>(kParamsPerEffect), "Ducker fills two screens");
 
 static int  effect_index = 0;
@@ -85,6 +110,7 @@ static int  screen_index = 0;
 static bool bypass       = false;
 static bool caught[Kickflasher::KNOB_LAST];
 static float last_knob[Kickflasher::KNOB_LAST];
+static float knob_at_change[Kickflasher::KNOB_LAST];
 
 static Overdrive drive_l, drive_r;
 static OnePole   hp_l, hp_r, tone_l, tone_r;
@@ -92,6 +118,19 @@ static Oscillator lfo;
 static OnePole    lfo_smooth;
 static duck::Ducker   ducker;
 static ui::PressScene press_scene;
+
+// Comes after the other effects and keeps running whichever is on the screen.
+static sl::Engine      freeze;
+static BarClock        bar_clock;
+static ui::FreezeScene freeze_scene;
+static HeardTape       heard;
+static bool            dry_in    = false;
+static bool            tap_ready = false; // the hold that starts tapping has been let go
+static int             sound_effect = EFFECT_DRIVE; // the effect in front of the freeze
+static volatile float  freeze_input = 0.f;
+// Most of the SDRAM. The codec may run slightly fast.
+static constexpr size_t kFreezeFloats = sl::Engine::requiredMemoryFloats(48100.f);
+static float DSY_SDRAM_BSS freeze_memory[kFreezeFloats];
 
 static volatile float p_drive  = 0.35f;
 static volatile float p_tone   = 0.70f;
@@ -134,12 +173,22 @@ static float Lerpf(float a, float b, float t)
 static void UncatchKnobs()
 {
     for(int i = 0; i < Kickflasher::KNOB_LAST; i++)
-        caught[i] = false;
+    {
+        caught[i]         = false;
+        knob_at_change[i] = last_knob[i];
+    }
 }
 
 static Param& ScreenParam(int knob)
 {
     return effects[effect_index].param[screen_index * 4 + knob];
+}
+
+static sl::Transition FreezeFade(int param)
+{
+    const float value = effects[EFFECT_FREEZE].param[param].value;
+    return static_cast<sl::Transition>(sl::choiceIndex(
+        sl::ParamId::Transition, sl::fromNormalized(sl::ParamId::Transition, value)));
 }
 
 static void PublishParams()
@@ -149,8 +198,8 @@ static void PublishParams()
 
     p_drive  = d[0].value;
     p_tone   = d[1].value;
-    p_mix    = (effect_index == EFFECT_DRIVE) ? d[2].value : t[2].value;
-    p_level  = (effect_index == EFFECT_DRIVE) ? d[3].value : t[3].value;
+    p_mix    = (sound_effect == EFFECT_DRIVE) ? d[2].value : t[2].value;
+    p_level  = (sound_effect == EFFECT_DRIVE) ? d[3].value : t[3].value;
     p_input  = d[4].value;
     p_hp     = d[5].value;
     p_bias   = d[6].value;
@@ -161,12 +210,23 @@ static void PublishParams()
     p_stereo = t[5].value;
     p_smooth = t[6].value;
     p_pulse  = t[7].value;
-    p_effect = effect_index;
+    p_effect = sound_effect;
     p_bypass = bypass;
 
     for(int i = 0; i < kParamsPerEffect; i++)
         ducker.setParam(i, effects[EFFECT_DUCKER].param[i].value);
     ducker.setBypass(bypass);
+
+    const Param* f = effects[EFFECT_FREEZE].param;
+    for(int i = 0; i < kFadeInParam; i++)
+        freeze.setParam(kFreezeParams[i], sl::fromNormalized(kFreezeParams[i], f[i].value));
+    // The engine has one setting for both fades and reads it when a fade starts, so give it the
+    // one that comes next.
+    const sl::FreezeState state = freeze.freezeState();
+    const bool frozen = state == sl::FreezeState::Frozen || state == sl::FreezeState::ReleaseArmed;
+    freeze.setParam(sl::ParamId::Transition,
+                    static_cast<float>(FreezeFade(frozen ? kFadeOutParam : kFadeInParam)));
+    freeze.setParam(sl::ParamId::OverdubDryIn, dry_in ? 1.f : 0.f);
 }
 
 static void ApplyDriveControls()
@@ -219,6 +279,35 @@ static float ProcessTremolo(float in, float mod)
     return Lerpf(in, wet, p_mix) * p_level;
 }
 
+// On the Freeze screen: a press feeds the overdub loop or stops feeding it. Holding
+// starts tapping the tempo.
+static void HandleDryInSwitch()
+{
+    static bool switched = false;
+    if(bar_clock.tapping())
+    {
+        if(!hw.footswitch1.Pressed())
+            tap_ready = true;
+        if(tap_ready && hw.footswitch1.RisingEdge())
+            bar_clock.tap();
+        return;
+    }
+    if(hw.footswitch1.RisingEdge())
+    {
+        dry_in   = !dry_in;
+        switched = true;
+    }
+    if(switched && !bar_clock.synced() && hw.footswitch1.TimeHeldMs() > kTapHoldMs)
+    {
+        dry_in    = !dry_in; // the press was not meant for this
+        switched  = false;
+        tap_ready = false;
+        bar_clock.startTapping();
+    }
+    if(!hw.footswitch1.Pressed() && !hw.footswitch1.RisingEdge())
+        switched = false;
+}
+
 // Runs in the audio callback, every millisecond: a switch needs eight readings to
 // debounce, and drawing the screen takes far longer than that.
 static void HandleControls()
@@ -245,32 +334,51 @@ static void HandleControls()
         screen_index = (screen_index + 1) % kScreenCount;
         UncatchKnobs();
     }
-    if(hw.footswitch1.RisingEdge())
+    // The freeze screen shows the freeze, but the effect before it keeps sounding.
+    if(effect_index != EFFECT_FREEZE)
+        sound_effect = effect_index;
+
+    if(effect_index == EFFECT_FREEZE || bar_clock.tapping())
+        HandleDryInSwitch();
+    else if(hw.footswitch1.RisingEdge())
         bypass = !bypass;
+    if(hw.footswitch2.RisingEdge())
+        freeze.press(sl::ParamId::Freeze);
 
     for(int i = 0; i < Kickflasher::KNOB_LAST; i++)
     {
         float knob  = hw.GetKnobValue(static_cast<Kickflasher::Knob>(i));
         Param& slot = ScreenParam(i);
+        if(&slot == &effects[EFFECT_FREEZE].param[kTempoParam] && bar_clock.synced())
+        {
+            caught[i]    = false;
+            last_knob[i] = knob;
+            continue;
+        }
+        // Lengths and tempo must not change until somebody turns the knob.
+        const bool untouched = effect_index == EFFECT_FREEZE && !caught[i]
+                               && fabsf(knob - knob_at_change[i]) < kKnobMoved;
         // Take over when the knob comes near the stored value or jumps past it.
-        if(fabsf(knob - slot.value) <= kCatchWindow
-           || (knob - slot.value) * (last_knob[i] - slot.value) < 0.f)
+        if(!untouched
+           && (fabsf(knob - slot.value) <= kCatchWindow
+               || (knob - slot.value) * (last_knob[i] - slot.value) < 0.f))
             caught[i] = true;
         if(caught[i])
+        {
             slot.value = knob;
+            if(&slot == &effects[EFFECT_FREEZE].param[kTempoParam])
+                bar_clock.setFromKnob(knob);
+        }
         last_knob[i] = knob;
     }
 
     PublishParams();
 }
 
-void AudioCallback(AudioHandle::InputBuffer  in,
-                   AudioHandle::OutputBuffer out,
-                   size_t                    size)
+static void ProcessEffect(AudioHandle::InputBuffer  in,
+                          AudioHandle::OutputBuffer out,
+                          size_t                    size)
 {
-    hw.ProcessAllControls();
-    HandleControls();
-
     // The ducker fades its own bypass and keeps its picture moving.
     if(p_effect == EFFECT_DUCKER)
     {
@@ -314,6 +422,130 @@ void AudioCallback(AudioHandle::InputBuffer  in,
     }
 }
 
+static void HandleMidi()
+{
+    while(hw.midi_jack.HasEvents())
+    {
+        MidiEvent event = hw.midi_jack.PopEvent();
+        if(event.type == SystemRealTime)
+        {
+            switch(event.srt_type)
+            {
+                case TimingClock: bar_clock.midiTick(); break;
+                case Start: bar_clock.midiStart(); break;
+                case Continue: bar_clock.midiContinue(); break;
+                case Stop: bar_clock.midiStop(); break;
+                default: break;
+            }
+        }
+        else if(event.type == SystemCommon && event.sc_type == SongPositionPointer)
+            bar_clock.midiPosition(event.AsSongPositionPointer().position);
+    }
+    // The Tempo knob takes over from the last tempo when the clock has gone.
+    static bool synced = false;
+    if(bar_clock.synced())
+        effects[EFFECT_FREEZE].param[kTempoParam].value
+            = Clampf(BarClock::valueOf(bar_clock.bpm()), 0.f, 1.f);
+    else if(synced)
+        UncatchKnobs();
+    synced = bar_clock.synced();
+}
+
+static void ProcessFreeze(AudioHandle::OutputBuffer io, size_t size)
+{
+    float peak = 0.f;
+    for(size_t i = 0; i < size; i++)
+        peak = fmaxf(peak, fmaxf(fabsf(io[0][i]), fabsf(io[1][i])));
+    freeze_input = fmaxf(peak, freeze_input * 0.99f);
+
+    sl::ProcessContext time;
+    if(bar_clock.advance(size, time))
+    {
+        effects[EFFECT_FREEZE].param[kTempoParam].value = BarClock::valueOf(bar_clock.bpm());
+        UncatchKnobs();
+    }
+    freeze.process(io, io, size, time);
+    if(time.playing) // as the engine does
+        heard.add(io[0], io[1], size);
+}
+
+void AudioCallback(AudioHandle::InputBuffer  in,
+                   AudioHandle::OutputBuffer out,
+                   size_t                    size)
+{
+    hw.ProcessAllControls();
+    HandleMidi();
+    HandleControls();
+    ProcessEffect(in, out, size);
+    ProcessFreeze(out, size);
+}
+
+static void FormatFreezeParam(int index, float value, char* text, size_t size)
+{
+    static const char* const kFades[] = {"1 BEAT", "4 BARS", "8 BARS"};
+    if(index == kTempoParam)
+    {
+        if(bar_clock.synced())
+            snprintf(text, size, "MIDI");
+        else
+            snprintf(text, size, "%d", static_cast<int>(bar_clock.bpm() + 0.5f));
+        return;
+    }
+    const sl::ParamId    id    = kFreezeParams[index];
+    const sl::ParamInfo& info  = sl::paramInfo(id);
+    const float          plain = sl::fromNormalized(id, value);
+    if(id == sl::ParamId::Transition)
+    {
+        const int fade = sl::choiceIndex(id, plain);
+        snprintf(text, size, "%s", fade == 0 && index == kFadeInParam ? "INSTANT" : kFades[fade]);
+    }
+    else if(id == sl::ParamId::OverdubLength)
+        snprintf(text, size, "%s BAR", info.labels[sl::choiceIndex(id, plain)]);
+    else if(info.kind == sl::ParamKind::Choice)
+        snprintf(text, size, "%s", info.labels[sl::choiceIndex(id, plain)]);
+    else if(id == sl::ParamId::OverdubHighPass)
+    {
+        if(plain <= sl::kOverdubHpOffHz)
+            snprintf(text, size, "OFF");
+        else
+            snprintf(text, size, "%dHz", static_cast<int>(plain + 0.5f));
+    }
+    else
+        snprintf(text, size, "%d%%", static_cast<int>(plain * 100.f + 0.5f));
+}
+
+static void DrawFreeze(float dt)
+{
+    ui::FreezePanel panel;
+    panel.knobs.screen = screen_index;
+    for(int i = 0; i < Kickflasher::KNOB_LAST; i++)
+    {
+        const int    index = panel.knobs.screen * 4 + i;
+        const Param& slot  = effects[EFFECT_FREEZE].param[index];
+        panel.names[i]     = slot.name;
+        if(!slot.name)
+            continue;
+        panel.knobs.value[i]  = slot.value;
+        panel.knobs.knob[i]   = last_knob[i];
+        panel.knobs.caught[i] = caught[i];
+        FormatFreezeParam(index, slot.value, panel.text[i], sizeof(panel.text[i]));
+    }
+    panel.source     = bypass ? "CLEAN" : effects[sound_effect].name;
+    panel.dryIn      = dry_in;
+    panel.tapping    = bar_clock.tapping();
+    panel.taps       = bar_clock.taps();
+    panel.bpm        = bar_clock.bpm();
+    panel.synced     = bar_clock.synced();
+    panel.stopped    = !bar_clock.playing();
+    panel.input      = freeze_input;
+    panel.fadeIn     = FreezeFade(kFadeInParam);
+    panel.fadeOut    = FreezeFade(kFadeOutParam);
+    freeze_scene.update(dt, freeze, heard, panel);
+    ui::Canvas canvas(hw.display.Framebuffer());
+    freeze_scene.draw(canvas, freeze);
+    hw.display.Update();
+}
+
 static void DrawDucker(float dt)
 {
     ui::PanelState panel;
@@ -340,6 +572,11 @@ static void DrawUi(float dt)
     if(effect == EFFECT_DUCKER)
     {
         DrawDucker(dt);
+        return;
+    }
+    if(effect == EFFECT_FREEZE)
+    {
+        DrawFreeze(dt);
         return;
     }
 
@@ -382,9 +619,33 @@ static void DrawMeter(Kickflasher::Ring ring, float lit, ui::Rgb c)
     }
 }
 
+// The right footswitch freezes on every screen, so its ring always tells.
+static void DrawFreezeRing(const sl::EngineStatus& now)
+{
+    const float a = sl::freezeLed(now, System::GetNow() * 0.001) * 0.6f;
+    hw.SetRing(Kickflasher::RING_RIGHT, 90 * a, 190 * a, 255 * a);
+    if(now.freeze == sl::FreezeState::Frozen && now.freezeHeadFrac >= 0.f)
+        hw.SetRingLed(Kickflasher::RING_RIGHT,
+                      static_cast<int>(now.freezeHeadFrac * kLedsPerRing) % kLedsPerRing,
+                      200, 220, 255);
+}
+
 static void DrawRings()
 {
+    const sl::EngineStatus now = freeze.status();
     hw.ClearLeds();
+    if(effect_index == EFFECT_FREEZE)
+    {
+        if(dry_in)
+            hw.SetRing(Kickflasher::RING_LEFT, 60, 18, 4);
+        if(now.odHeadFrac >= 0.f)
+            hw.SetRingLed(Kickflasher::RING_LEFT,
+                          static_cast<int>(now.odHeadFrac * kLedsPerRing) % kLedsPerRing,
+                          dry_in ? 255 : 30, dry_in ? 100 : 130, dry_in ? 30 : 130);
+        DrawFreezeRing(now);
+        hw.UpdateLeds();
+        return;
+    }
     if(!bypass)
     {
         if(effect_index == EFFECT_DUCKER)
@@ -404,6 +665,8 @@ static void DrawRings()
             hw.SetRing(Kickflasher::RING_RIGHT, 10, 140, 160);
         }
     }
+    if(now.freeze != sl::FreezeState::Off)
+        DrawFreezeRing(now);
     hw.UpdateLeds();
 }
 
@@ -429,6 +692,8 @@ int main(void)
     lfo_smooth.SetFilterMode(OnePole::FILTER_MODE_LOW_PASS);
 
     ducker.init(sample_rate);
+    bar_clock.init(sample_rate);
+    freeze.init(sample_rate, hw.AudioBlockSize(), freeze_memory, kFreezeFloats);
 
     // Read the knobs once first. Otherwise they seem to turn up from zero and
     // catch every value they pass.

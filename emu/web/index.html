@@ -310,6 +310,7 @@
           <span class="jack in" id="jack-in3" data-in="3">IN 3</span>
           <span class="jack">OUT 1</span>
           <span class="jack">OUT 2</span>
+          <span class="jack in" id="jack-midi">MIDI</span>
           <span class="jack">USB</span>
           <span class="jack">9V</span>
         </div>
@@ -329,11 +330,12 @@
       <div class="side">
         <div class="row">
           <button class="chrome" id="load-stock" type="button">Load stock firmware</button>
+          <button class="chrome" id="hothouse" type="button">Connect Hothouse</button>
         </div>
         <div class="group">
           <h2>IN 1 / IN 2</h2>
           <div class="row">
-            <button class="chrome" id="audio" type="button">Start audio</button>
+            <button class="chrome" id="audio" type="button">Start IN 1 / 2</button>
             <label>Source
               <select id="input-mode">
                 <option value="tone" selected>220 Hz tone</option>
@@ -388,6 +390,27 @@
           </div>
         </div>
         <div class="group">
+          <h2>MIDI clock</h2>
+          <div class="row">
+            <button class="chrome" id="midi-list" type="button">List MIDI inputs</button>
+            <label>From
+              <select id="midi-clock" disabled><option value="">No clock</option></select>
+            </label>
+            <label>Shift
+              <select id="midi-delay">
+                <option value="-20">20 ms earlier</option>
+                <option value="-10">10 ms earlier</option>
+                <option value="-5">5 ms earlier</option>
+                <option value="0" selected>None</option>
+                <option value="5">5 ms later</option>
+                <option value="10">10 ms later</option>
+                <option value="20">20 ms later</option>
+                <option value="40">40 ms later</option>
+              </select>
+            </label>
+          </div>
+        </div>
+        <div class="group">
           <h2>Output</h2>
           <div class="row">
             <label>Play through
@@ -403,6 +426,7 @@
             </label>
           </div>
           <div class="row">
+            <button class="chrome" id="sound" type="button">Turn sound on</button>
             <button class="chrome" id="list-devices" type="button">List devices</button>
             <button class="chrome" id="measure" type="button">Measure delay with a cable</button>
           </div>
@@ -439,6 +463,6 @@
       </div>
     </div>
   </main>
-  <script type="module" src="./panel.js?v=boot20"></script>
+  <script type="module" src="./panel.js?v=boot27"></script>
 </body>
 </html>

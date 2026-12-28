@@ -1,6 +1,6 @@
 /* Runs the Kickflasher WASM core off the page thread. */
 
-import createKfModule from "./kf_emu.js?v=boot20";
+import createKfModule from "./kf_emu.js?v=boot27";
 
 const FRAMES = 48;
 const BLOCK = FRAMES * 2;
@@ -10,11 +10,13 @@ const LEAD_BLOCKS = 4;
 const LIVE_FRAMES = 8192;    // ring of sound card input
 const MAX_PENDING = 4800;    // never fall further behind the sound card
 const LIVE_RMS = 0.01;
+const MIDI_MARGIN = 6;       // ms for a MIDI message to get here, whatever the browser is doing
 
 let Module = null;
 let machine = 0;
 let running = false;
 let audioOn = false;
+let inputOn = false;         // IN 1 and IN 2
 let inPtr = 0;
 let in3Ptr = 0;
 let outPtr = 0;
@@ -31,6 +33,11 @@ let lastTick = -Infinity;
 let pending = 0;             // frames the sound card is waiting for
 let liveEnd = 0;
 let cardFrame = 0;           // the last frame the sound card sent
+let cardOrigin = null;       // when frame 0 would have arrived, in ms since 1970
+let midiQueue = [];          // { bytes, time }, oldest first
+let midiDelay = 0;           // ms
+let midiPtr = 0;
+let midiSeen = false;
 let liveMap = { in1: 0, in2: 0, in3: 1 };
 const live = new Float32Array(LIVE_FRAMES * 4);
 let in3On = false;
@@ -82,6 +89,7 @@ function ensureBuffers() {
   inPtr = Module._malloc(BLOCK * 4);
   in3Ptr = Module._malloc(FRAMES * 4);
   outPtr = Module._malloc(BLOCK * 4);
+  midiPtr = Module._malloc(16);
 }
 
 function resetPace() {
@@ -133,6 +141,11 @@ function onSoundCard(event) {
     liveEnd = (liveEnd + 1) % LIVE_FRAMES;
   }
   cardFrame = event.data.end;
+  // Messages from the sound card come in bursts. The earliest ones tell when a frame is due. Let
+  // that slip slowly, because the two clocks differ.
+  const origin = performance.timeOrigin + lastTick - cardFrame / 48;
+  if (cardOrigin === null || Math.abs(origin - cardOrigin) > 100) cardOrigin = origin;
+  else cardOrigin = Math.min(origin, cardOrigin + frames * 2e-6);
   pending += frames;
   if (pending > MAX_PENDING) pending = frames;
   while (running && pending >= FRAMES) {
@@ -162,7 +175,7 @@ function rms(sumSq, count) {
 function fillInput() {
   const dest = Module.HEAPF32.subarray(inPtr >>> 2, (inPtr >>> 2) + BLOCK);
   dest.fill(0);
-  if (!audioOn) return;
+  if (!audioOn || !inputOn) return;
   if (inputMode === "tone") {
     const step = 2 * Math.PI * toneHz / SAMPLE_RATE;
     for (let i = 0; i < FRAMES; i++) {
@@ -240,16 +253,19 @@ function postLevels() {
     live1: peakIn1 >= LIVE_RMS,
     live2: peakIn2 >= LIVE_RMS,
     live3: peakIn3 >= LIVE_RMS,
+    midi: midiSeen,
   });
+  midiSeen = false;
   peakIn1 = 0;
   peakIn2 = 0;
   peakIn3 = 0;
 }
 
 async function boot(bytes) {
+  midiQueue = [];
   if (!Module) {
     Module = await createKfModule({
-      locateFile: (path) => new URL(path + "?v=boot20", import.meta.url).href,
+      locateFile: (path) => new URL(path + "?v=boot27", import.meta.url).href,
     });
   }
   if (machine) {
@@ -286,6 +302,21 @@ function fail() {
   return false;
 }
 
+// Bytes that are due before the end of this block. Each message keeps its own place in time, so
+// that the bursts do not turn into jitter.
+function feedMidi() {
+  const cardRuns = soundCardRuns() && cardOrigin !== null;
+  const end = cardFrame - pending + FRAMES;
+  while (midiQueue.length) {
+    const { bytes, time } = midiQueue[0];
+    if (cardRuns && (time + Math.max(MIDI_MARGIN, midiDelay) - cardOrigin) * 48 >= end) return;
+    midiQueue.shift();
+    midiSeen = true;
+    Module.HEAPU8.set(bytes, midiPtr);
+    Module._kf_midi_in(machine, midiPtr, bytes.length);
+  }
+}
+
 function runBlock() {
   fillInput();
   fillSidechain();
@@ -294,6 +325,7 @@ function runBlock() {
     return Module._kf_run_idle(machine, 1000) === 0 || fail();
   }
   Module._kf_set_sidechain(machine, in3Ptr, FRAMES);
+  feedMidi();
   if (Module._kf_run_audio_block(machine, inPtr, outPtr, FRAMES) !== 0) return fail();
   if (audioOn && soundCard) {
     const samples = Module.HEAPF32.slice(outPtr >>> 2, (outPtr >>> 2) + BLOCK);
@@ -367,9 +399,15 @@ self.onmessage = async (event) => {
       soundCard.onmessage = onSoundCard;
     } else if (msg.type === "live-map") {
       liveMap = msg.map;
+    } else if (msg.type === "midi") {
+      if (running && msg.bytes.length <= 16) midiQueue.push(msg);
+    } else if (msg.type === "midi-delay") {
+      midiDelay = msg.ms;
     } else if (msg.type === "rewind") {
       wavFrame = 0;
       in3KickFrame = 0;
+    } else if (msg.type === "input-on") {
+      inputOn = !!msg.on;
     } else if (msg.type === "input") {
       inputMode = msg.mode || "silence";
       if (msg.toneHz) toneHz = msg.toneHz;

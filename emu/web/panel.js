@@ -1,7 +1,10 @@
+import { connectHothouse } from "./kf_hothouse.js?v=boot27";
+import { openMidiClock } from "./kf_midi_clock.js?v=boot27";
+
 const screen = document.getElementById("screen");
 const ctx = screen.getContext("2d");
 const statusEl = document.getElementById("status");
-const worker = new Worker(new URL("./kf_worker.js?v=boot20", import.meta.url), { type: "module" });
+const worker = new Worker(new URL("./kf_worker.js?v=boot27", import.meta.url), { type: "module" });
 
 const knobDefaults = [0.35, 0.70, 1.00, 0.80];
 const defaultLabels = {
@@ -22,10 +25,12 @@ const footLayout = [
 ];
 
 const MIN_HOLD_MS = 450;
+const MIN_FOOT_MS = 80;
 
 let audioCtx = null;
 let audioNode = null;
-let audioOn = false;
+let audioOn = false; // the pedal's sound
+let inputOn = false; // IN 1 and IN 2
 let emulatorDelay = null; // frames
 let measuredFrames = null;
 const captures = { main: null, side: null }; // { id, stream, source }
@@ -35,6 +40,8 @@ let loadedKind = "stock";
 let loadedName = "Kickflasher.bin";
 let labels = cloneLabels(defaultLabels);
 let in3On = false;
+let hothouse = null;
+let midiClock = null;
 const knobs = [];
 const sideButtons = [];
 const feet = [];
@@ -118,6 +125,11 @@ defaultLabels.knobs.forEach((name, index) => {
   knob.setAttribute("aria-valuemin", "0");
   knob.setAttribute("aria-valuemax", "100");
   send();
+  knob.turnTo = (next) => {
+    value = next;
+    send();
+  };
+  knob.resend = send;
 
   let dragging = false;
   let lastY = 0;
@@ -190,28 +202,35 @@ footLayout.forEach((spec, index) => {
   foot.setAttribute("aria-pressed", "false");
   foot.innerHTML = `<span class="foot-ring"><span class="foot-cap"></span></span><span class="foot-label">${spec.label}</span>`;
   let latched = false;
-  let busy = false;
-  let queued = 0;
-  const startPulse = () => {
-    busy = true;
-    worker.postMessage({ type: "footswitch", index, pressed: true });
-    setTimeout(() => {
-      worker.postMessage({ type: "footswitch", index, pressed: false });
-      setTimeout(() => {
-        busy = false;
-        if (queued) {
-          queued--;
-          startPulse();
-        }
-      }, MIN_HOLD_MS);
-    }, MIN_HOLD_MS);
-  };
-  foot.addEventListener("click", () => {
+  let pressedAt = 0;
+  let timer = 0;
+  const send = (pressed) => worker.postMessage({ type: "footswitch", index, pressed });
+  const press = () => {
+    clearTimeout(timer);
     latched = !latched;
     foot.classList.toggle("latched", latched);
     foot.setAttribute("aria-pressed", latched ? "true" : "false");
-    if (busy) queued++;
-    else startPulse();
+    pressedAt = performance.now();
+    send(true);
+  };
+  // Holding works as on the pedal. A quick tap still lasts long enough to be seen.
+  const release = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => send(false), Math.max(0, MIN_FOOT_MS - (performance.now() - pressedAt)));
+  };
+  foot.press = press;
+  foot.release = release;
+  foot.addEventListener("pointerdown", (event) => {
+    event.preventDefault();
+    press();
+    try { foot.setPointerCapture(event.pointerId); } catch (_err) {}
+  });
+  foot.addEventListener("pointerup", release);
+  foot.addEventListener("pointercancel", release);
+  foot.addEventListener("click", (event) => {
+    if (event.detail !== 0) return; // only from the keyboard
+    press();
+    release();
   });
   document.getElementById("feet").appendChild(foot);
   feet.push(foot);
@@ -248,14 +267,18 @@ function drawFrame(framebuffer, leds) {
     image.data[o + 3] = 255;
   }
   ctx.putImageData(image, 0, 0);
-  paintRing(document.querySelector('.foot[data-foot="0"] .foot-ring'), ringColor(leds, 0));
-  paintRing(document.querySelector('.foot[data-foot="1"] .foot-ring'), ringColor(leds, 12));
+  const rings = [ringColor(leds, 0), ringColor(leds, 12)];
+  rings.forEach((rgb, index) => {
+    paintRing(document.querySelector(`.foot[data-foot="${index}"] .foot-ring`), rgb);
+  });
+  if (hothouse) hothouse.leds(...rings.map((rgb) => Math.max(...rgb) / 255));
 }
 
 function paintInputs(msg) {
   document.getElementById("jack-in1").classList.toggle("live", !!msg.live1);
   document.getElementById("jack-in2").classList.toggle("live", !!msg.live2);
   document.getElementById("jack-in3").classList.toggle("live", !!msg.live3);
+  document.getElementById("jack-midi").classList.toggle("live", !!msg.midi);
 }
 
 async function loadBytes(bytes, label, kind, name) {
@@ -284,7 +307,7 @@ const el = (id) => document.getElementById(id);
 async function ensureAudio() {
   if (!audioCtx) {
     audioCtx = new AudioContext({ sampleRate: 48000, latencyHint: 0 });
-    await audioCtx.audioWorklet.addModule("./kf_audio_worklet.js?v=boot20");
+    await audioCtx.audioWorklet.addModule("./kf_audio_worklet.js?v=boot27");
     audioNode = new AudioWorkletNode(audioCtx, "kf-audio", {
       numberOfInputs: 2,
       outputChannelCount: [2],
@@ -313,6 +336,7 @@ function configureSoundCard() {
     type: "live-map",
     map: { in1: pair[0], in2: pair[1], in3: Number(el("side-channel").value) },
   });
+  sendClockDelay();
   if (!audioNode) return;
   // Only live playing needs a short delay. Otherwise prefer safety.
   const ms = live ? Number(el("reserve").value) : 24;
@@ -396,6 +420,7 @@ async function connectCapture(which) {
   capture.source.connect(audioNode, 0, which === "main" ? 0 : 1);
   captures[which] = capture;
   measuredFrames = null;
+  sendClockDelay();
   await listDevices();
   select.value = capture.id;
   setStatus((which === "main" ? "IN 1 / IN 2" : "IN 3") + " from "
@@ -429,8 +454,14 @@ async function setAudio(on) {
   if (on) await ensureAudio();
   audioOn = on;
   worker.postMessage({ type: "audio", on });
-  el("audio").textContent = on ? "Stop audio" : "Start audio";
+  el("sound").textContent = on ? "Turn sound off" : "Turn sound on";
   if (!on) el("delay").textContent = "";
+}
+
+function setInput(on) {
+  inputOn = on;
+  worker.postMessage({ type: "input-on", on });
+  el("audio").textContent = on ? "Stop IN 1 / 2" : "Start IN 1 / 2";
 }
 
 function setIn3(on) {
@@ -573,24 +604,87 @@ document.getElementById("load-stock").addEventListener("click", () => {
   loadStock(true).catch((err) => setStatus(String(err)));
 });
 
+async function useHothouse() {
+  hothouse = await connectHothouse({
+    knob: (index, value) => knobs[index].turnTo(value),
+    foot: (index, pressed) => (pressed ? feet[index].press() : feet[index].release()),
+    connection: (on) => {
+      el("hothouse").textContent = on ? "Hothouse connected" : "Waiting for Hothouse";
+      setStatus(on ? "Hothouse connected" : "No Hothouse found. Connect it over USB.");
+    },
+  });
+  el("hothouse").disabled = true;
+}
+
+el("hothouse").addEventListener("click", () => report(useHothouse()));
+
+const CLOCK_INPUT = "kf-midi-clock";
+
+async function useMidiClock() {
+  midiClock = await openMidiClock({
+    ports(names, chosen) {
+      const missing = chosen && !names.includes(chosen);
+      el("midi-clock").replaceChildren(
+        new Option("No clock", ""),
+        ...names.map((name) => new Option(name, name)),
+        ...(missing ? [new Option(chosen + " (not connected)", chosen)] : []));
+      el("midi-clock").value = chosen;
+    },
+    message: (bytes, time) => worker.postMessage({ type: "midi", bytes, time }),
+  });
+  el("midi-list").hidden = true;
+  el("midi-clock").disabled = false;
+  midiClock.choose(localStorage.getItem(CLOCK_INPUT) || "");
+}
+
+el("midi-list").addEventListener("click", () => report((async () => {
+  await useMidiClock();
+  setStatus("Choose the MIDI input that receives the clock");
+})()));
+el("midi-clock").addEventListener("change", () => {
+  const name = el("midi-clock").value;
+  localStorage.setItem(CLOCK_INPUT, name);
+  midiClock.choose(name);
+  setStatus(name ? "MIDI clock from " + name : "MIDI clock off");
+});
+
+// Sound from the interface reaches the pedal later than MIDI does. Hold the clock back as much,
+// so that the pedal gets both together.
+function sendClockDelay() {
+  const live = captures.main || captures.side;
+  const input = live ? live.stream.getAudioTracks()[0].getSettings().latency || 0 : 0;
+  worker.postMessage({ type: "midi-delay", ms: input * 1000 + Number(el("midi-delay").value) });
+}
+el("midi-delay").addEventListener("change", sendClockDelay);
+
 function report(promise) {
   return promise.catch((err) => setStatus(String(err && err.message ? err.message : err)));
 }
 
 el("audio").addEventListener("click", () => report((async () => {
-  if (!audioOn) worker.postMessage({ type: "rewind" });
+  // The pedal keeps sounding when its input stops: it may be repeating something.
+  if (!inputOn) {
+    if (!in3On) worker.postMessage({ type: "rewind" });
+    if (!audioOn) await setAudio(true);
+  }
+  setInput(!inputOn);
+  setStatus(inputOn ? "IN 1 / IN 2 started" : "IN 1 / IN 2 stopped");
+})()));
+
+el("sound").addEventListener("click", () => report((async () => {
   await setAudio(!audioOn);
-  setStatus(audioOn ? "Audio started" : "Audio stopped");
+  setStatus(audioOn ? "Sound on" : "Sound off");
 })()));
 
 el("audio-in3").addEventListener("click", () => report((async () => {
-  if (!in3On && el("input-mode-in3").value === "live") await ensureAudio();
+  if (!in3On && !audioOn) await setAudio(true);
   setIn3(!in3On);
   setStatus(in3On ? "IN 3 started" : "IN 3 stopped");
 })()));
 
 el("start-all").addEventListener("click", () => report((async () => {
   await setAudio(true);
+  setInput(true);
   setIn3(true);
   worker.postMessage({ type: "rewind" });
   setStatus("All inputs started together");
@@ -734,7 +828,10 @@ document.getElementById("share-link").addEventListener("click", async () => {
 worker.onmessage = (event) => {
   const msg = event.data;
   if (msg.type === "status") setStatus(msg.text);
-  else if (msg.type === "booted") setStatus("Booted in " + (msg.bootMs / 1000).toFixed(1) + " s");
+  else if (msg.type === "booted") {
+    knobs.forEach((knob) => knob.resend());
+    setStatus("Booted in " + (msg.bootMs / 1000).toFixed(1) + " s");
+  }
   else if (msg.type === "frame") {
     audioCallbacks = msg.audio;
     drawFrame(msg.framebuffer, msg.leds);
@@ -750,3 +847,13 @@ worker.postMessage({ type: "input", mode: "tone", toneHz: 220 });
 worker.postMessage({ type: "in3", on: false, mode: "tone", toneHz: 110 });
 applyLabels(defaultLabels);
 openShareOrStock().catch((err) => setStatus(String(err)));
+
+// Once allowed, connect without a click.
+if (navigator.permissions) {
+  navigator.permissions.query({ name: "midi" })
+    .then((permission) => permission.state === "granted" && !hothouse && report(useHothouse()))
+    .catch(() => {});
+  navigator.permissions.query({ name: "midi" })
+    .then((permission) => permission.state === "granted" && !midiClock && report(useMidiClock()))
+    .catch(() => {});
+}

@@ -19,6 +19,7 @@ void kf_set_sidechain(KfInterp *m, const float *samples, int frames)
 {
     kfi_set_sidechain(m, samples, frames);
 }
+void kf_midi_in(KfInterp *m, const uint8_t *bytes, int count) { kfi_midi_in(m, bytes, count); }
 int kf_boot(KfInterp *m) { return kfi_boot(m); }
 int kf_run_audio_block(KfInterp *m, const float *in_lr, float *out_lr, int frames)
 {

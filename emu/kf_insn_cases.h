@@ -103,6 +103,8 @@ static int kfc_v_dual(uint32_t i)
     uint32_t n = F(19, 16), t = F(15, 12), u = F(11, 8);
     return (F(24, 24) || F(21, 21)) && t != u && (!F(21, 21) || (n != t && n != u));
 }
+/* Without a load before it, so it stores nothing and reports that. */
+static int kfc_v_strex(uint32_t i) { return F(3, 0) != F(19, 16) && F(3, 0) != F(15, 12); }
 static int kfc_v_long(uint32_t i) { return F(15, 12) != F(11, 8); }
 static int kfc_v_pair(uint32_t i) { return F(19, 16) != F(15, 12); }
 static int kfc_v_hi(uint32_t i)
@@ -201,6 +203,7 @@ static const KfcTemplate kfc_templates[] = {
     {"load/store reg.w", "111110000xxxnnnntttt000000xxmmmm", KFC_MEM | KFC_INDEX, kfc_v_size},
     {"load signed reg.w", "111110010xx1nnnntttt000000xxmmmm", KFC_MEM | KFC_INDEX, kfc_v_load_signed},
     {"ldrd/strd", "1110100xx1xxnnnnttttuuuuxxxxxxxx", KFC_MEM, kfc_v_dual},
+    {"strexb/strexh", "111010001100nnnntttt1111010xdddd", KFC_MEM, kfc_v_strex},
     {"ldmia/stmia.w", "1110100010xxnnnn000xxxxxxxxxxxxx", KFC_MEM, kfc_v_wide_list},
     {"ldmdb/stmdb.w", "1110100100xxnnnn000xxxxxxxxxxxxx", KFC_MEM, kfc_v_wide_list},
     /* Floating point, single then double */
@@ -231,6 +234,7 @@ static const KfcTemplate kfc_templates[] = {
     {"vdiv.f64", "111011101000xxxxxxxx10110000xxxx", 0, 0},
     {"vfma/vfms.f64", "111011101010xxxxxxxx10110x00xxxx", 0, 0},
     {"vsel.f64", "1111111000xxxxxxxxxx10110000xxxx", KFC_NO_IT, 0},
+    {"vrinta/n/p/m.f64", "11111110101110xxxxxx10110100xxxx", KFC_NO_IT, 0},
     {"vmaxnm/vminnm.f64", "111111101000xxxxxxxx10110x00xxxx", KFC_NO_IT, 0},
     {"vmov/vabs/vneg/vsqrt.f64", "111011101011000xxxxx1011x100xxxx", 0, 0},
     {"vcmp.f64", "1110111010110100xxxx1011x100xxxx", 0, 0},

@@ -3,6 +3,7 @@
 #define KICKFLASHER_H
 
 #include "daisy_seed.h"
+#include "kickflasher_midi.h"
 #include "kickflasher_pins.h"
 #include "kickflasher_rings.h"
 #include "kickflasher_tft.h"
@@ -113,7 +114,8 @@ class Kickflasher
     daisy::Switch*        footswitches[FOOTSWITCH_LAST];
     Tft                   display;
     Rings                 rings;
-    daisy::MidiUsbHandler midi;
+    daisy::MidiUsbHandler midi;      ///< USB
+    MidiJack              midi_jack; ///< MIDI IN jack
 
   private:
     void SetHidUpdateRates();

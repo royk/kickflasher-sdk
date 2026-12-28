@@ -36,7 +36,7 @@ Treat the SDK root as `KICKFLASHER_SDK_DIR`.
 | `src/kickflasher_tft.h` | 320x240 RGB565 TFT helpers |
 | `src/kickflasher_rings.h` | Two WS2812 rings, 12 pixels each |
 | `sdk.mk` | Adds the three `src/*.cpp` files and include paths |
-| `firmware/` | Stock Drive, Tremolo, and Ducker image |
+| `firmware/` | Stock Drive, Tremolo, Ducker, and Freeze image |
 | `examples/Blink` | Rings |
 | `examples/Controls` | Knobs, buttons, footswitches, TFT, rings |
 | `examples/Passthrough` | Stereo audio, knob 1 as level, TFT |
@@ -216,8 +216,9 @@ WAV file, or the microphone.
 `hw.Init()` has produced SPI traffic to the TFT and rings. Firmware that
 never calls `Init()` still fails.
 
-USB MIDI is stubbed so `Init()` can return. The emulator does not deliver
-MIDI events.
+USB MIDI is stubbed so `Init()` can return: `hw.midi` gets no events. The MIDI
+IN jack works. Read `hw.midi_jack` in the audio callback; the page can feed it a
+MIDI clock.
 
 `effect_index` is a fixed RAM address used by stock firmware. Ignore it for
 custom images.

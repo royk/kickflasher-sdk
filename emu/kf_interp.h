@@ -18,6 +18,7 @@ void kfi_set_knob(KfInterp *m, int index, float value);
 void kfi_set_button(KfInterp *m, int index, int pressed);
 void kfi_set_footswitch(KfInterp *m, int index, int pressed);
 void kfi_set_sidechain(KfInterp *m, const float *samples, int frames);
+void kfi_midi_in(KfInterp *m, const uint8_t *bytes, int count);
 int kfi_run_audio_block(KfInterp *m, const float *in_lr, float *out_lr, int frames);
 int kfi_run_idle(KfInterp *m, int usec);
 void kfi_leds(KfInterp *m, uint8_t *rgb, int nbytes);
