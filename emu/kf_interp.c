@@ -5,6 +5,7 @@
 
 #include "kf_cpu.h"
 #include "kf_emu.h"
+#include "kf_image.h"
 #include "kf_jit.h"
 
 #include <math.h>
@@ -76,7 +77,6 @@
 #define ADC_DMA_ADDR 0x30004140u
 #define AUDIO_RX_ADDR 0x30002140u
 #define AUDIO_TX_ADDR 0x30000140u
-#define EFFECT_INDEX_ADDR 0x240007B8u
 
 #define SLICE_INSNS 80000
 #define RUN_SLICE_INSNS 12000
@@ -97,6 +97,7 @@ typedef struct KfInterp {
     KfCpu cpu;
     RamBlock ram[MAX_RAM_BLOCKS];
     int ram_count;
+    KfImage image;
     uint32_t nvic_iser[8];
     uint32_t tim2_cnt;
     int audio_phase;
@@ -291,10 +292,8 @@ static int load_elf(KfInterp *m, const uint8_t *data, size_t len)
 
 static int load_bin(KfInterp *m, const uint8_t *data, size_t len)
 {
-    if (len < 8 || len > FLASH_SIZE)
-        return -1;
     for (size_t i = 0; i < len; i++)
-        raw_write(m, FLASH_BASE + (uint32_t)i, 1, data[i]);
+        raw_write(m, m->image.base + (uint32_t)i, 1, data[i]);
     return 0;
 }
 
@@ -599,7 +598,7 @@ static int enter_exception(KfInterp *m, int irq)
         return 0;
     uint32_t vtor = mem_read32(m, SCB_VTOR);
     if (!vtor)
-        vtor = FLASH_BASE;
+        vtor = m->image.base;
     uint32_t handler = mem_read32(m, vtor + (uint32_t)irq * 4u);
     if (!handler)
         return 0;
@@ -800,10 +799,12 @@ static void service_irqs(KfInterp *m)
 
 static void reset_core(KfInterp *m)
 {
-    uint32_t sp = mem_read32(m, FLASH_BASE);
-    uint32_t reset = mem_read32(m, FLASH_BASE + 4);
+    uint32_t sp = mem_read32(m, m->image.base);
+    uint32_t reset = mem_read32(m, m->image.base + 4);
     kf_cpu_reset(&m->cpu, sp, reset);
-    mem_write32(m, SCB_VTOR, FLASH_BASE);
+    mem_write32(m, SCB_VTOR, m->image.base);
+    if (kf_image_bootloaded(&m->image))
+        mem_write32(m, KF_BOOT_VERSION_ADDR, KF_BOOT_VERSION);
     mem_write32(m, SCB_CPACR, 0x00F00000u);
 }
 
@@ -841,8 +842,10 @@ void kfi_destroy(KfInterp *m)
 
 int kfi_load(KfInterp *m, const uint8_t *data, size_t len)
 {
-    int rc;
-    if (len >= 4 && memcmp(data, "\x7f" "ELF", 4) == 0)
+    int rc = kf_image_probe(data, len, &m->image);
+    if (rc != 0)
+        ; /* reported below */
+    else if (memcmp(data, "\x7f" "ELF", 4) == 0)
         rc = load_elf(m, data, len);
     else
         rc = load_bin(m, data, len);
@@ -906,12 +909,12 @@ static uint32_t find_spi_fast(KfInterp *m)
         0x2d, 0xe9, 0xf8, 0x43, 0x1d, 0x46, 0x90, 0xf8,
         0x80, 0x30, 0x01, 0x2b, 0x00, 0xf0, 0xc0, 0x80
     };
-    uint8_t *flash = ram_ptr(m, FLASH_BASE, FLASH_SIZE);
-    if (!flash)
+    uint8_t *code = ram_ptr(m, m->image.base, m->image.size);
+    if (!code)
         return 0;
-    for (uint32_t i = 0; i + sizeof(sig) <= FLASH_SIZE; i++) {
-        if (memcmp(flash + i, sig, sizeof(sig)) == 0)
-            return FLASH_BASE + i;
+    for (uint32_t i = 0; i + sizeof(sig) <= m->image.size; i++) {
+        if (memcmp(code + i, sig, sizeof(sig)) == 0)
+            return m->image.base + i;
     }
     return 0;
 }
@@ -1089,7 +1092,7 @@ int kfi_fb_nonzero(KfInterp *m)
 
 static int boot_ready_full(KfInterp *m)
 {
-    return m->audio_callbacks >= 8 && m->spi1_bytes > 200000 && kfi_fb_nonzero(m) > 1000;
+    return m->audio_callbacks >= 8 && m->spi1_bytes > 153600 && kfi_fb_nonzero(m) > 1000;
 }
 
 static int boot_reached_init(KfInterp *m)
@@ -1186,7 +1189,7 @@ void kfi_leds(KfInterp *m, uint8_t *rgb, int nbytes)
 
 int kfi_audio_callbacks(KfInterp *m) { return m->audio_callbacks; }
 int kfi_spi1_bytes(KfInterp *m) { return m->spi1_bytes; }
-int kfi_effect_index(KfInterp *m) { return (int)(mem_read32(m, EFFECT_INDEX_ADDR) & 0xFFu); }
+int kfi_effect_index(KfInterp *m) { return (int)(mem_read32(m, m->image.effect_index) & 0xFFu); }
 
 const uint16_t *kfi_framebuffer(KfInterp *m)
 {

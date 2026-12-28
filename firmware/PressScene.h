@@ -1,0 +1,60 @@
+#pragma once
+// The picture: audio rides a conveyor belt from left to right, and a hydraulic press squeezes it
+// while the key signal ducks it. The gauge shows the key level that drives the press.
+
+#include "Canvas.h"
+#include "Ducker.h"
+
+namespace ui {
+
+struct PanelState {
+    int screen = 0;
+    bool bypass = false;
+    float value[4] = {};  // the four parameters on this screen, 0..1
+    float knob[4] = {};
+    bool caught[4] = {};
+};
+
+class PressScene {
+public:
+    void update(float dt, const duck::Ducker& d, const PanelState& p, float threshold);
+    void draw(Canvas& g) const;
+
+    float key() const { return needle_; }          // 0..1 over the gauge
+    float reduction() const { return reduction_; }  // dB
+
+private:
+    static constexpr int kPitch = 4;    // pixels per slice of audio
+    static constexpr int kPieces = 82;  // slices across the screen
+    struct Piece {
+        float raw = 0.f;     // height before the press
+        float height = 0.f;  // height now
+    };
+    struct Puff {
+        Vec p{0.f, 0.f}, v{0.f, 0.f};
+        float age = 1.f;
+    };
+
+    float pieceX(int i) const;  // piece 0 has just come in
+    void drawHeader(Canvas& g) const;
+    void drawBelt(Canvas& g) const;
+    void drawAudio(Canvas& g) const;
+    void drawPress(Canvas& g) const;
+    void drawGauge(Canvas& g) const;
+    void drawParams(Canvas& g) const;
+
+    PanelState panel_;
+    Piece pieces_[kPieces];
+    Puff puffs_[10];
+    int nextPuff_ = 0;
+    uint32_t newest_ = 0;
+    uint32_t samples_ = 0;
+    float gap_ = 80.f;  // between belt and press
+    float contact_ = 0.f;
+    float reduction_ = 0.f;
+    float needle_ = 0.f;
+    float threshold_ = 0.f;
+    float fade_ = 0.f;
+};
+
+}  // namespace ui

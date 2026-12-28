@@ -1,6 +1,6 @@
 /* Runs the Kickflasher WASM core off the page thread. */
 
-import createKfModule from "./kf_emu.js?v=boot16";
+import createKfModule from "./kf_emu.js?v=boot19";
 
 const FRAMES = 48;
 const BLOCK = FRAMES * 2;
@@ -30,6 +30,7 @@ let in3On = false;
 let in3Mode = "tone";
 let in3ToneHz = 110;
 let in3TonePhase = 0;
+let in3KickFrame = 0;
 let in3WavSamples = null;
 let in3WavOffset = 0;
 let in3MicQueue = [];
@@ -170,6 +171,15 @@ function fillSidechain() {
       dest[i] = 0.2 * Math.sin(in3TonePhase);
       in3TonePhase += step;
     }
+  } else if (in3Mode === "kick") {
+    // A sine that falls from about 170 to 50 Hz and fades out, every half second.
+    for (let i = 0; i < FRAMES; i++) {
+      const t = in3KickFrame / SAMPLE_RATE;
+      const cycles = 50 * t + 3 * (1 - Math.exp(-40 * t));
+      const fade = Math.min(1, (0.5 - t) / 0.02);
+      dest[i] = 0.8 * fade * Math.exp(-14 * t) * Math.sin(2 * Math.PI * cycles);
+      in3KickFrame = (in3KickFrame + 1) % (SAMPLE_RATE / 2);
+    }
   } else if (in3Mode === "wav" && in3WavSamples) {
     for (let i = 0; i < FRAMES; i++) {
       dest[i] = in3WavSamples[in3WavOffset] || 0;
@@ -211,7 +221,7 @@ function postLevels() {
 async function boot(bytes) {
   if (!Module) {
     Module = await createKfModule({
-      locateFile: (path) => new URL(path + "?v=boot16", import.meta.url).href,
+      locateFile: (path) => new URL(path + "?v=boot19", import.meta.url).href,
     });
   }
   if (machine) {

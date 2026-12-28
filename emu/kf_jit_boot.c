@@ -5,6 +5,7 @@
  */
 
 #include "kf_cpu.h"
+#include "kf_image.h"
 #include "kf_insn_cases.h"
 #include "kf_interp.h"
 #include "kf_jit.h"
@@ -36,6 +37,17 @@ static KfcState save_state(const KfCpu *cpu)
     out.fpscr = cpu->fpscr & 0xF0000000u;
     memcpy(out.s, cpu->d, sizeof(out.s));
     return out;
+}
+
+static uint32_t fb_hash(KfInterp *m)
+{
+    const uint16_t *fb = kfi_framebuffer(m);
+    uint32_t hash = 2166136261u;
+    for (int i = 0; i < 76800; i++) {
+        hash ^= fb[i];
+        hash *= 16777619u;
+    }
+    return hash;
 }
 
 static int insn_check(int per, uint32_t seed)
@@ -142,7 +154,7 @@ int main(int argc, char **argv)
             printf("slice=%d pc=%08x audio=%d spi=%d fb=%d compiled=%d executed=%d\n",
                    i, kfi_pc(m), kfi_audio_callbacks(m), kfi_spi1_bytes(m), kfi_fb_nonzero(m),
                    kf_jit_blocks_compiled(), kf_jit_blocks_executed());
-        if (kfi_audio_callbacks(m) >= 8 && kfi_spi1_bytes(m) > 200000 && kfi_fb_nonzero(m) > 1000)
+        if (kfi_audio_callbacks(m) >= 8 && kfi_spi1_bytes(m) > 153600 && kfi_fb_nonzero(m) > 1000)
             break;
     }
     if (kfi_fb_nonzero(m) < 1000) {
@@ -150,29 +162,19 @@ int main(int argc, char **argv)
         return 1;
     }
     for (int i = 0; i < 400; i++) {
-        uint32_t pc = kfi_pc(m);
-        if (pc >= 0x080082b8u && pc <= 0x080082e2u && kfi_fb_nonzero(m) == 76800)
+        if (kfi_fb_nonzero(m) == 76800 && fb_hash(m) == KF_DRIVE_HASH)
             break;
         if (kfi_run_slice(m, 80000) != 0) {
             fprintf(stderr, "settle failed: %s\n", kfi_stop_reason(m));
             return 1;
         }
     }
-    const uint16_t *fb = kfi_framebuffer(m);
-    uint32_t hash = 2166136261u;
-    for (int i = 0; i < 76800; i++) {
-        hash ^= fb[i];
-        hash *= 16777619u;
-    }
+    uint32_t hash = fb_hash(m);
     printf("audio=%d fb=%d effect=%d spi1=%d pc=0x%08x hash=%08x compiled=%d executed=%d ms=%d\n",
            kfi_audio_callbacks(m), kfi_fb_nonzero(m), kfi_effect_index(m),
            kfi_spi1_bytes(m), kfi_pc(m), hash, kf_jit_blocks_compiled(), kf_jit_blocks_executed(),
            (int)((clock() - started) * 1000 / CLOCKS_PER_SEC));
     printf("chained=%d\n", kf_jit_blocks_chained());
-    printf("hot fill=%d update=%d spi=%d delay=%d memcpy=%d\n",
-           kf_jit_block_compiled(0x08001896u), kf_jit_block_compiled(0x08001c12u),
-           kf_jit_block_compiled(0x0801105eu), kf_jit_block_compiled(0x080082d8u),
-           kf_jit_block_compiled(0x08018592u));
     clock_t frame_started = clock();
     int spi_before = kfi_spi1_bytes(m);
     int jit_before = kf_jit_compiled_insns();

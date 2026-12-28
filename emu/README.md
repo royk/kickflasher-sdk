@@ -7,6 +7,11 @@ SPI display and LED rings. USB MIDI is stubbed so `Init()` can return.
 
 No Daisy or ST-Link is required.
 
+Images for internal flash, `BOOT_SRAM`, and `BOOT_QSPI` all load, as `.elf` or
+`.bin`. The start address in the image tells them apart. The emulator starts a
+bootloaded image the way the Daisy bootloader would, without running the
+bootloader itself.
+
 ## Setup
 
 ```
@@ -54,8 +59,9 @@ node emu/web/kf_jit.js --insn-check 1500 7
 New instruction support needs a line in `kf_insn_cases.h`.
 
 The script then rebuilds the native core, boots stock firmware, and checks the
-settled Drive screen hash `502c4a4f`, a 220 Hz tone, Next FX to Tremolo, and a
-knob sweep, and boots the Wasm JIT runner when Node is present.
+settled Drive screen hash `502c4a4f`, a 220 Hz tone, Next FX to Tremolo, a
+knob sweep, the Ducker with a key on IN 3, and the update shortcut. It does the
+same with the `.bin`, and boots the Wasm JIT runner when Node is present.
 
 Each Wasm build script stores a fingerprint of its sources in `emu/web/`. When
 the sources have changed since, the check rebuilds the module, or fails if

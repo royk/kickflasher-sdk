@@ -76,6 +76,8 @@ class Kickflasher
     void StopAdc();
 
     void ProcessAnalogControls();
+    /** Debounce the switches. Holding both footswitches for 1.5 s starts update
+        mode, so firmware that calls this can always be replaced over USB. */
     void ProcessDigitalControls();
     void ProcessAllControls()
     {
@@ -83,11 +85,17 @@ class Kickflasher
         ProcessDigitalControls();
     }
 
+    /** Say so on the display and restart into the bootloader, which waits for
+        new firmware over USB. Main loop only. Does not return. */
+    void EnterUpdateMode();
+
     float GetKnobValue(Knob k);
 
-    /** Latest IN 3 sample for this audio block, in [-1, 1]. */
+    /** First IN 3 sample of this audio block, in [-1, 1]. */
     float GetSidechain() const;
-    /** IN 3 sample at frame index in the current audio block. */
+    /** IN 3 sample at frame index in the current audio block. The jack is
+        sampled at the audio rate and DC-blocked, so this is an audio signal.
+        Valid inside the audio callback, after StartAdc(). */
     float GetSidechain(size_t index) const;
 
     void ClearLeds();
@@ -115,9 +123,23 @@ class Kickflasher
     void InitDisplay();
     void InitRings();
     void InitMidi();
+    void CheckUpdateShortcut();
+    void ServiceUpdateRequest();
     void CaptureSidechain(size_t size);
+    bool StartSidechainAdc();
+    void StopSidechainAdc();
+    void SetSidechainRate();
 
-    float sidechain_buf[48];
+    volatile bool update_requested_    = false;
+    uint32_t      update_requested_at_ = 0;
+
+    float  sidechain_buf[48];
+    bool   sidechain_running_ = false;
+    bool   sidechain_primed_  = false;
+    size_t sidechain_read_    = 0;
+    float  sidechain_last_    = 0.f;
+    float  sidechain_dc_x_    = 0.f;
+    float  sidechain_dc_y_    = 0.f;
     static Kickflasher* active_;
     static daisy::AudioHandle::AudioCallback user_cb_;
     static daisy::AudioHandle::InterleavingAudioCallback user_icb_;

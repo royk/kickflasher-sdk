@@ -5,6 +5,7 @@
  */
 
 #include "kf_emu.h"
+#include "kf_image.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -77,7 +78,6 @@
 #define ADC_DMA_ADDR 0x30004140u
 #define AUDIO_RX_ADDR 0x30002140u
 #define AUDIO_TX_ADDR 0x30000140u
-#define EFFECT_INDEX_ADDR 0x240007B8u
 
 #define SLICE_INSNS 80000
 #define RUN_SLICE_INSNS 12000
@@ -97,6 +97,7 @@ struct KfMachine {
     uc_engine *helper;
     RamBlock ram[MAX_RAM_BLOCKS];
     int ram_count;
+    KfImage image;
     uint32_t nvic_iser[8];
     uint32_t tim2_cnt;
     int audio_phase;
@@ -275,10 +276,7 @@ static int load_elf(KfMachine *m, const uint8_t *data, size_t len)
 
 static int load_bin(KfMachine *m, const uint8_t *data, size_t len)
 {
-    if (len < 8 || len > FLASH_SIZE)
-        return -1;
-    uc_mem_write(m->mu, FLASH_BASE, data, len);
-    return 0;
+    return uc_mem_write(m->mu, m->image.base, data, len) == UC_ERR_OK ? 0 : -1;
 }
 
 static uint32_t usb_base(uint32_t addr)
@@ -497,14 +495,16 @@ static uint32_t find_spi_fast(KfMachine *m)
         0x2d, 0xe9, 0xf8, 0x43, 0x1d, 0x46, 0x90, 0xf8,
         0x80, 0x30, 0x01, 0x2b, 0x00, 0xf0, 0xc0, 0x80
     };
-    uint8_t flash[FLASH_SIZE];
-    if (uc_mem_read(m->mu, FLASH_BASE, flash, FLASH_SIZE) != UC_ERR_OK)
-        return 0;
-    for (uint32_t i = 0; i + sizeof(sig) <= FLASH_SIZE; i++) {
-        if (memcmp(flash + i, sig, sizeof(sig)) == 0)
-            return FLASH_BASE + i;
+    uint32_t found = 0;
+    uint8_t *code = malloc(m->image.size);
+    if (code && uc_mem_read(m->mu, m->image.base, code, m->image.size) == UC_ERR_OK) {
+        for (uint32_t i = 0; i + sizeof(sig) <= m->image.size && !found; i++) {
+            if (memcmp(code + i, sig, sizeof(sig)) == 0)
+                found = m->image.base + i;
+        }
     }
-    return 0;
+    free(code);
+    return found;
 }
 
 static int spi_fast(KfMachine *m)
@@ -677,7 +677,7 @@ static int enter_exception(KfMachine *m, int irq)
         return 0;
     uint32_t vtor = mem_read32(m, SCB_VTOR);
     if (!vtor)
-        vtor = FLASH_BASE;
+        vtor = m->image.base;
     uint32_t handler = mem_read32(m, vtor + (uint32_t)irq * 4u);
     if (!handler)
         return 0;
@@ -948,14 +948,16 @@ static void service_irqs(KfMachine *m)
 
 static void reset_core(KfMachine *m)
 {
-    uint32_t sp = mem_read32(m, FLASH_BASE);
-    uint32_t reset = mem_read32(m, FLASH_BASE + 4);
+    uint32_t sp = mem_read32(m, m->image.base);
+    uint32_t reset = mem_read32(m, m->image.base + 4);
     reg_write(m->mu, UC_ARM_REG_SP, sp);
     reg_write(m->mu, UC_ARM_REG_PC, reset | 1u);
     reg_write(m->mu, UC_ARM_REG_XPSR, 0x01000000u);
     reg_write(m->mu, UC_ARM_REG_CONTROL, 0);
     reg_write(m->mu, UC_ARM_REG_PRIMASK, 0);
-    mem_write32(m, SCB_VTOR, FLASH_BASE);
+    mem_write32(m, SCB_VTOR, m->image.base);
+    if (kf_image_bootloaded(&m->image))
+        mem_write32(m, KF_BOOT_VERSION_ADDR, KF_BOOT_VERSION);
     mem_write32(m, SCB_CPACR, 0x00F00000u);
     uint32_t cpacr = 0x00F00000u;
     uc_reg_write(m->mu, UC_ARM_REG_C1_C0_2, &cpacr);
@@ -1034,8 +1036,10 @@ void kf_destroy(KfMachine *m)
 
 int kf_load(KfMachine *m, const uint8_t *data, size_t len)
 {
-    int rc;
-    if (len >= 4 && memcmp(data, "\x7f" "ELF", 4) == 0)
+    int rc = kf_image_probe(data, len, &m->image);
+    if (rc != 0)
+        ; /* reported below */
+    else if (memcmp(data, "\x7f" "ELF", 4) == 0)
         rc = load_elf(m, data, len);
     else
         rc = load_bin(m, data, len);
@@ -1149,7 +1153,7 @@ int kf_run_slice(KfMachine *m, int slice_insns)
 
 static int boot_ready_full(KfMachine *m)
 {
-    return m->audio_callbacks >= 8 && m->spi1_bytes > 200000 && kf_fb_nonzero(m) > 1000;
+    return m->audio_callbacks >= 8 && m->spi1_bytes > 153600 && kf_fb_nonzero(m) > 1000;
 }
 
 static int boot_reached_init(KfMachine *m)
@@ -1228,7 +1232,7 @@ void kf_leds(KfMachine *m, uint8_t *rgb, int nbytes)
 
 int kf_effect_index(KfMachine *m)
 {
-    return (int)(mem_read32(m, EFFECT_INDEX_ADDR) & 0xFFu);
+    return (int)(mem_read32(m, m->image.effect_index) & 0xFFu);
 }
 
 int kf_audio_callbacks(KfMachine *m)

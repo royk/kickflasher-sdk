@@ -29,6 +29,8 @@ constexpr daisy::Pin pin_knob_4 = daisy::seed::D18; // A3
 
 // IN 3 sidechain. Seed codec is stereo, so this jack is ADC A5.
 constexpr daisy::Pin pin_sidechain = daisy::seed::D20; // A5
+// The same pin (PC1) as an ADC3 input. Change it together with pin_sidechain.
+constexpr uint32_t kSidechainAdc3Channel = ADC_CHANNEL_11;
 
 // Four tactile buttons. D2 is skipped because SPI3_SCK drives the rings.
 constexpr daisy::Pin pin_button_1 = daisy::seed::D0;

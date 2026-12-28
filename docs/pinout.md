@@ -25,7 +25,7 @@ schematic replaces the guesses.
 | Knob 2 | D16 / A1 | ADC |
 | Knob 3 | D17 / A2 | ADC |
 | Knob 4 | D18 / A3 | ADC |
-| IN 3 sidechain | D20 / A5 | Extra ADC. The Seed codec is stereo |
+| IN 3 sidechain | D20 / A5 | Extra ADC. The Seed codec is stereo. ADC3 samples it at the audio rate, using TIM15 and DMA2 stream 7 |
 | Button 1 | D0 | GPIO, active low, internal pull-up |
 | Button 2 | D1 | GPIO |
 | Button 3 | D3 | GPIO. D2 is SPI3 clock for the rings |

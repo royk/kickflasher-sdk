@@ -173,7 +173,13 @@ FB_ADDR = 0xC0000000
 ADC_DMA_ADDR = 0x30004140
 AUDIO_RX_ADDR = 0x30002140
 AUDIO_TX_ADDR = 0x30000140
-EFFECT_INDEX_ADDR = 0x240007B8
+EFFECT_INDEX_ADDR = 0x24000E30
+
+# Vector table of each kind of image: internal flash, BOOT_SRAM, BOOT_QSPI.
+# The Daisy bootloader starts the last two and leaves its version in backup SRAM.
+IMAGE_BASES = ((0x08000000, 0x08020000), (0x24000000, 0x24078000), (0x90040000, 0x90800000))
+BOOT_VERSION_ADDR = 0x38800008
+BOOT_VERSION = 3  # BootInfo::Version::v6_1
 
 # Seed pin map used by the Kickflasher SDK.
 PIN_BUTTONS = [(1, 12), (2, 11), (2, 9), (2, 8)]  # D0 D1 D3 D4
@@ -218,6 +224,12 @@ class ElfImage:
                     }
                 )
         self.symbols = self._load_symbols()
+        for begin, end in IMAGE_BASES:
+            if begin <= self.entry < end:
+                self.base = begin
+                break
+        else:
+            raise SystemExit(f"{path} starts at 0x{self.entry:08x}, outside every known memory")
 
     def _load_symbols(self) -> dict[str, int]:
         shoff = u32(self.data, 32)
@@ -376,14 +388,16 @@ class KickflasherMachine:
             self.mu.hook_add(UC_HOOK_MEM_WRITE, self._hook_write, begin=begin, end=end)
 
     def _reset_core(self) -> None:
-        sp = u32(self.mu.mem_read(FLASH_BASE, 4))
-        reset = u32(self.mu.mem_read(FLASH_BASE + 4, 4))
+        sp = u32(self.mu.mem_read(self.elf.base, 4))
+        reset = u32(self.mu.mem_read(self.elf.base + 4, 4))
         self.mu.reg_write(UC_ARM_REG_SP, sp)
         self.mu.reg_write(UC_ARM_REG_PC, reset | 1)
         self.mu.reg_write(UC_ARM_REG_XPSR, 0x01000000)
         self.mu.reg_write(UC_ARM_REG_CONTROL, 0)
         self.mu.reg_write(UC_ARM_REG_PRIMASK, 0)
-        self._write32(SCB_VTOR, FLASH_BASE)
+        self._write32(SCB_VTOR, self.elf.base)
+        if self.elf.base != FLASH_BASE:
+            self._write32(BOOT_VERSION_ADDR, BOOT_VERSION)
         self._write32(SCB_CPACR, 0x00F00000)
         # Unicorn keeps its own CPACR; SystemInit also writes the SCB copy.
         self.mu.reg_write(UC_ARM_REG_C1_C0_2, 0x00F00000)
@@ -678,7 +692,7 @@ class KickflasherMachine:
         return bool(self.nvic_iser[ext // 32] & (1 << (ext % 32)))
 
     def _vector(self, irq: int) -> int:
-        vtor = self._read32(SCB_VTOR) or FLASH_BASE
+        vtor = self._read32(SCB_VTOR) or self.elf.base
         return self._read32(vtor + irq * 4)
 
     def _enter_exception(self, irq: int) -> bool:
@@ -912,7 +926,7 @@ class KickflasherMachine:
 
     def snapshot(self) -> dict:
         fb = self.framebuffer_stats()
-        effect = self._read32(EFFECT_INDEX_ADDR) & 0xFF
+        effect = self._read32(self.elf.symbols.get("_ZL12effect_index", EFFECT_INDEX_ADDR)) & 0xFF
         return {
             "pc": self.pc(),
             "slices": self.slices,
@@ -964,7 +978,7 @@ def run(args: argparse.Namespace) -> int:
                 break
             if (
                 machine.audio_callbacks >= args.audio_blocks
-                and machine.spi_bytes[SPI1_BASE] > 200000
+                and machine.spi_bytes[SPI1_BASE] > 153600
                 and machine.framebuffer_stats()["nonzero"] > 1000
             ):
                 break

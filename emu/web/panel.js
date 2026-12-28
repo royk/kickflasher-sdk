@@ -1,7 +1,7 @@
 const screen = document.getElementById("screen");
 const ctx = screen.getContext("2d");
 const statusEl = document.getElementById("status");
-const worker = new Worker(new URL("./kf_worker.js?v=boot16", import.meta.url), { type: "module" });
+const worker = new Worker(new URL("./kf_worker.js?v=boot19", import.meta.url), { type: "module" });
 
 const knobDefaults = [0.35, 0.70, 1.00, 0.80];
 const defaultLabels = {
@@ -282,7 +282,7 @@ async function loadStock(resetLabels) {
 async function ensureAudio() {
   if (!audioCtx) {
     audioCtx = new AudioContext({ sampleRate: 48000 });
-    await audioCtx.audioWorklet.addModule("./kf_audio_worklet.js?v=boot16");
+    await audioCtx.audioWorklet.addModule("./kf_audio_worklet.js?v=boot19");
     audioNode = new AudioWorkletNode(audioCtx, "kf-audio", { outputChannelCount: [2] });
     audioNode.connect(audioCtx.destination);
   }
@@ -537,7 +537,7 @@ document.getElementById("input-mode-in3").addEventListener("change", async (even
     return;
   }
   if (in3On) worker.postMessage({ type: "in3", on: true, mode, toneHz: 110 });
-  setStatus(mode === "tone" ? "IN 3 110 Hz tone" : "IN 3 silent");
+  setStatus({ tone: "IN 3 110 Hz tone", kick: "IN 3 kick drum" }[mode] || "IN 3 silent");
 });
 
 document.getElementById("wav-file").addEventListener("change", async (event) => {
