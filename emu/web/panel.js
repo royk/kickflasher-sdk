@@ -1,7 +1,7 @@
 const screen = document.getElementById("screen");
 const ctx = screen.getContext("2d");
 const statusEl = document.getElementById("status");
-const worker = new Worker(new URL("./kf_worker.js?v=boot19", import.meta.url), { type: "module" });
+const worker = new Worker(new URL("./kf_worker.js?v=boot20", import.meta.url), { type: "module" });
 
 const knobDefaults = [0.35, 0.70, 1.00, 0.80];
 const defaultLabels = {
@@ -25,10 +25,10 @@ const MIN_HOLD_MS = 450;
 
 let audioCtx = null;
 let audioNode = null;
-let micNode = null;
-let micStream = null;
-let in3MicNode = null;
-let in3MicStream = null;
+let audioOn = false;
+let emulatorDelay = null; // frames
+let measuredFrames = null;
+const captures = { main: null, side: null }; // { id, stream, source }
 let audioCallbacks = 0;
 let loadedBytes = null;
 let loadedKind = "stock";
@@ -279,38 +279,164 @@ async function loadStock(resetLabels) {
   await loadBytes(bytes, "stock firmware", "stock", "Kickflasher.bin");
 }
 
+const el = (id) => document.getElementById(id);
+
 async function ensureAudio() {
   if (!audioCtx) {
-    audioCtx = new AudioContext({ sampleRate: 48000 });
-    await audioCtx.audioWorklet.addModule("./kf_audio_worklet.js?v=boot19");
-    audioNode = new AudioWorkletNode(audioCtx, "kf-audio", { outputChannelCount: [2] });
+    audioCtx = new AudioContext({ sampleRate: 48000, latencyHint: 0 });
+    await audioCtx.audioWorklet.addModule("./kf_audio_worklet.js?v=boot20");
+    audioNode = new AudioWorkletNode(audioCtx, "kf-audio", {
+      numberOfInputs: 2,
+      outputChannelCount: [2],
+    });
+    audioNode.port.onmessage = onSoundCardMessage;
+    const link = new MessageChannel();
+    worker.postMessage({ type: "sound-card", port: link.port1 }, [link.port1]);
+    audioNode.port.postMessage({ type: "connect", port: link.port2 }, [link.port2]);
     audioNode.connect(audioCtx.destination);
+    configureSoundCard();
+    if (el("output-device").value) await chooseOutput();
   }
   await audioCtx.resume();
 }
 
-function stopMic() {
-  if (micNode) {
-    micNode.disconnect();
-    micNode.onaudioprocess = null;
-    micNode = null;
-  }
-  if (micStream) {
-    micStream.getTracks().forEach((track) => track.stop());
-    micStream = null;
+function usesInterface() {
+  return el("input-mode").value === "live" || el("input-mode-in3").value === "live";
+}
+
+function configureSoundCard() {
+  const live = usesInterface();
+  el("live-main").hidden = el("input-mode").value !== "live";
+  el("live-side").hidden = el("input-mode-in3").value !== "live";
+  const pair = { both1: [0, 0], both2: [1, 1], stereo: [0, 1] }[el("main-channels").value];
+  worker.postMessage({
+    type: "live-map",
+    map: { in1: pair[0], in2: pair[1], in3: Number(el("side-channel").value) },
+  });
+  if (!audioNode) return;
+  // Only live playing needs a short delay. Otherwise prefer safety.
+  const ms = live ? Number(el("reserve").value) : 24;
+  audioNode.port.postMessage({ type: "config", live, margin: ms * 48 });
+}
+
+function onSoundCardMessage(event) {
+  const msg = event.data;
+  if (msg.type === "stats") {
+    emulatorDelay = msg.delay;
+    showDelay(msg.missing);
+  } else if (msg.type === "measured") {
+    measuredFrames = msg.frames;
+    el("measure").disabled = false;
+    setStatus(msg.frames === null
+      ? "No pulse came back. Connect an output of the interface to the input used for IN 1."
+      : "Measured. Remove the cable before you play.");
+    showDelay(0);
   }
 }
 
-function stopIn3Mic() {
-  if (in3MicNode) {
-    in3MicNode.disconnect();
-    in3MicNode.onaudioprocess = null;
-    in3MicNode = null;
+function showDelay(missing) {
+  const live = captures.main || captures.side;
+  if (!audioOn || !live || emulatorDelay === null) {
+    el("delay").textContent = "";
+    return;
   }
-  if (in3MicStream) {
-    in3MicStream.getTracks().forEach((track) => track.stop());
-    in3MicStream = null;
+  const latency = live.stream.getAudioTracks()[0].getSettings().latency || 0;
+  const card = measuredFrames !== null
+    ? measuredFrames / 48
+    : (latency + audioCtx.baseLatency + (audioCtx.outputLatency || 0)) * 1000;
+  el("delay").textContent =
+    (measuredFrames !== null ? "Measured delay: " : "Delay reported by the browser: about ")
+    + Math.round(card + emulatorDelay / 48) + " ms from input to output."
+    + (missing ? " Dropouts: choose a longer safety buffer." : "");
+}
+
+function releaseCapture(which) {
+  const capture = captures[which];
+  if (!capture) return;
+  captures[which] = null;
+  capture.source.disconnect(audioNode, 0, which === "main" ? 0 : 1);
+  const other = captures[which === "main" ? "side" : "main"];
+  if (!other || other.stream !== capture.stream) {
+    capture.stream.getTracks().forEach((track) => track.stop());
   }
+}
+
+function openInterface(id) {
+  return navigator.mediaDevices.getUserMedia({
+    audio: {
+      ...(id ? { deviceId: { exact: id } } : {}),
+      // Meant for calls. They would mangle music.
+      echoCancellation: false,
+      noiseSuppression: false,
+      autoGainControl: false,
+      channelCount: { ideal: 2 },
+      latency: { ideal: 0 },
+    },
+  });
+}
+
+async function connectCapture(which) {
+  await ensureAudio();
+  const select = el(which + "-device");
+  const other = captures[which === "main" ? "side" : "main"];
+  let capture = null;
+  if (other && other.id === select.value) {
+    capture = { ...other };
+  } else {
+    const stream = await openInterface(select.value);
+    const track = stream.getAudioTracks()[0];
+    track.onended = () => setStatus("The audio interface was disconnected");
+    capture = {
+      id: track.getSettings().deviceId || select.value,
+      stream,
+      source: audioCtx.createMediaStreamSource(stream),
+    };
+  }
+  releaseCapture(which);
+  capture.source.connect(audioNode, 0, which === "main" ? 0 : 1);
+  captures[which] = capture;
+  measuredFrames = null;
+  await listDevices();
+  select.value = capture.id;
+  setStatus((which === "main" ? "IN 1 / IN 2" : "IN 3") + " from "
+    + capture.stream.getAudioTracks()[0].label);
+}
+
+async function listDevices() {
+  const devices = await navigator.mediaDevices.enumerateDevices();
+  for (const [id, kind] of [
+    ["main-device", "audioinput"], ["side-device", "audioinput"], ["output-device", "audiooutput"],
+  ]) {
+    const select = el(id);
+    const before = select.value;
+    const found = devices.filter((d) => d.kind === kind && d.deviceId && d.label);
+    if (!found.length) continue;
+    select.replaceChildren(...found.map((d) => new Option(d.label, d.deviceId)));
+    const keep = found.some((d) => d.deviceId === before) ? before : "default";
+    select.value = found.some((d) => d.deviceId === keep) ? keep : found[0].deviceId;
+  }
+}
+
+async function chooseOutput() {
+  if (!audioCtx) return;
+  if (!audioCtx.setSinkId) throw new Error("This browser cannot choose the output. Use Chrome.");
+  const id = el("output-device").value;
+  await audioCtx.setSinkId(id === "default" ? "" : id);
+  measuredFrames = null;
+}
+
+async function setAudio(on) {
+  if (on) await ensureAudio();
+  audioOn = on;
+  worker.postMessage({ type: "audio", on });
+  el("audio").textContent = on ? "Stop audio" : "Start audio";
+  if (!on) el("delay").textContent = "";
+}
+
+function setIn3(on) {
+  in3On = on;
+  worker.postMessage({ type: "in3", on, mode: el("input-mode-in3").value, toneHz: 110 });
+  el("audio-in3").textContent = on ? "Stop IN 3" : "Start IN 3";
 }
 
 async function decodeWav(file, stereo) {
@@ -447,98 +573,91 @@ document.getElementById("load-stock").addEventListener("click", () => {
   loadStock(true).catch((err) => setStatus(String(err)));
 });
 
-document.getElementById("audio").addEventListener("click", async () => {
-  await ensureAudio();
-  worker.postMessage({ type: "audio", on: true });
-  setStatus("Audio started");
-});
+function report(promise) {
+  return promise.catch((err) => setStatus(String(err && err.message ? err.message : err)));
+}
 
-document.getElementById("audio-in3").addEventListener("click", async () => {
-  in3On = !in3On;
-  const button = document.getElementById("audio-in3");
-  if (in3On) {
-    const mode = document.getElementById("input-mode-in3").value;
-    if (mode === "mic" || mode === "wav") await ensureAudio();
-    worker.postMessage({ type: "in3", on: true, mode, toneHz: 110 });
-    button.textContent = "Stop IN 3";
-    setStatus("IN 3 started");
-  } else {
-    stopIn3Mic();
-    worker.postMessage({ type: "in3", on: false });
-    button.textContent = "Start IN 3";
-    setStatus("IN 3 stopped");
-  }
-});
+el("audio").addEventListener("click", () => report((async () => {
+  if (!audioOn) worker.postMessage({ type: "rewind" });
+  await setAudio(!audioOn);
+  setStatus(audioOn ? "Audio started" : "Audio stopped");
+})()));
 
-document.getElementById("input-mode").addEventListener("change", async (event) => {
-  const mode = event.target.value;
-  stopMic();
-  if (mode === "wav") {
-    document.getElementById("wav-file").click();
-    return;
-  }
-  if (mode === "mic") {
+el("audio-in3").addEventListener("click", () => report((async () => {
+  if (!in3On && el("input-mode-in3").value === "live") await ensureAudio();
+  setIn3(!in3On);
+  setStatus(in3On ? "IN 3 started" : "IN 3 stopped");
+})()));
+
+el("start-all").addEventListener("click", () => report((async () => {
+  await setAudio(true);
+  setIn3(true);
+  worker.postMessage({ type: "rewind" });
+  setStatus("All inputs started together");
+})()));
+
+async function changeSource(which) {
+  const main = which === "main";
+  const select = el(main ? "input-mode" : "input-mode-in3");
+  if (select.value === "live") {
     try {
-      await ensureAudio();
-      micStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
-      const source = audioCtx.createMediaStreamSource(micStream);
-      micNode = audioCtx.createScriptProcessor(1024, 2, 2);
-      micNode.onaudioprocess = (ev) => {
-        const left = ev.inputBuffer.getChannelData(0);
-        const right = ev.inputBuffer.numberOfChannels > 1 ? ev.inputBuffer.getChannelData(1) : left;
-        const samples = new Float32Array(left.length * 2);
-        for (let i = 0; i < left.length; i++) {
-          samples[i * 2] = left[i];
-          samples[i * 2 + 1] = right[i];
-        }
-        worker.postMessage({ type: "mic", samples }, [samples.buffer]);
-      };
-      source.connect(micNode);
-      micNode.connect(audioCtx.destination);
-      worker.postMessage({ type: "input", mode: "mic" });
-      setStatus("Mic input");
+      await connectCapture(which);
     } catch (err) {
-      event.target.value = "tone";
-      worker.postMessage({ type: "input", mode: "tone", toneHz: 220 });
-      setStatus(String(err));
+      select.value = "silence";
+      setStatus("Could not open the audio interface: " + err.message);
     }
+  }
+  if (select.value !== "live") releaseCapture(which);
+  configureSoundCard();
+  if (select.value === "wav") {
+    el(main ? "wav-file" : "wav-file-in3").click();
     return;
   }
-  worker.postMessage({ type: "input", mode, toneHz: 220 });
-  setStatus(mode === "tone" ? "220 Hz test tone" : "Silent input");
-});
+  const mode = select.value;
+  if (main) worker.postMessage({ type: "input", mode, toneHz: 220 });
+  else if (in3On) worker.postMessage({ type: "in3", on: true, mode, toneHz: 110 });
+  const text = main
+    ? { tone: "220 Hz test tone", silence: "Silent input" }[mode]
+    : { tone: "IN 3 110 Hz tone", kick: "IN 3 kick drum", silence: "IN 3 silent" }[mode];
+  if (text && !statusEl.textContent.startsWith("Could not")) setStatus(text);
+}
 
-document.getElementById("input-mode-in3").addEventListener("change", async (event) => {
-  const mode = event.target.value;
-  stopIn3Mic();
-  if (mode === "wav") {
-    document.getElementById("wav-file-in3").click();
-    return;
-  }
-  if (mode === "mic") {
-    try {
-      await ensureAudio();
-      in3MicStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
-      const source = audioCtx.createMediaStreamSource(in3MicStream);
-      in3MicNode = audioCtx.createScriptProcessor(1024, 1, 1);
-      in3MicNode.onaudioprocess = (ev) => {
-        const samples = ev.inputBuffer.getChannelData(0).slice();
-        worker.postMessage({ type: "in3-mic", samples }, [samples.buffer]);
-      };
-      source.connect(in3MicNode);
-      in3MicNode.connect(audioCtx.destination);
-      if (in3On) worker.postMessage({ type: "in3", on: true, mode: "mic" });
-      setStatus("IN 3 mic input");
-    } catch (err) {
-      event.target.value = "tone";
-      if (in3On) worker.postMessage({ type: "in3", on: true, mode: "tone", toneHz: 110 });
-      setStatus(String(err));
-    }
-    return;
-  }
-  if (in3On) worker.postMessage({ type: "in3", on: true, mode, toneHz: 110 });
-  setStatus({ tone: "IN 3 110 Hz tone", kick: "IN 3 kick drum" }[mode] || "IN 3 silent");
+el("input-mode").addEventListener("change", () => {
+  setStatus("");
+  report(changeSource("main"));
 });
+el("input-mode-in3").addEventListener("change", () => {
+  setStatus("");
+  report(changeSource("side"));
+});
+for (const which of ["main", "side"]) {
+  el(which + "-device").addEventListener("change", () => report(
+    connectCapture(which).catch((err) => {
+      if (captures[which]) el(which + "-device").value = captures[which].id;
+      throw err;
+    })));
+}
+for (const id of ["main-channels", "side-channel", "reserve"]) {
+  el(id).addEventListener("change", configureSoundCard);
+}
+el("output-device").addEventListener("change", () => report(chooseOutput()));
+el("list-devices").addEventListener("click", () => report((async () => {
+  // Browsers only name the devices once audio input is allowed.
+  const stream = await openInterface("");
+  await listDevices();
+  stream.getTracks().forEach((track) => track.stop());
+  setStatus("Devices listed");
+})()));
+el("measure").addEventListener("click", () => report((async () => {
+  if (!captures.main) throw new Error("Set the IN 1 / IN 2 source to Audio interface first.");
+  await setAudio(true);
+  el("measure").disabled = true;
+  setStatus("Measuring");
+  audioNode.port.postMessage({ type: "measure" });
+})()));
+if (navigator.mediaDevices) {
+  navigator.mediaDevices.addEventListener("devicechange", () => report(listDevices()));
+}
 
 document.getElementById("wav-file").addEventListener("change", async (event) => {
   const file = event.target.files[0];
@@ -624,8 +743,6 @@ worker.onmessage = (event) => {
   } else if (msg.type === "speed") {
     if (msg.audio != null) audioCallbacks = msg.audio;
     if (msg.realtime != null) statusEl.dataset.speed = msg.realtime.toFixed(2);
-  } else if (msg.type === "audio" && audioNode) {
-    audioNode.port.postMessage(msg.samples);
   } else if (msg.type === "error") setStatus(msg.text);
 };
 

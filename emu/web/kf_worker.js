@@ -1,13 +1,14 @@
 /* Runs the Kickflasher WASM core off the page thread. */
 
-import createKfModule from "./kf_emu.js?v=boot19";
+import createKfModule from "./kf_emu.js?v=boot20";
 
 const FRAMES = 48;
 const BLOCK = FRAMES * 2;
 const SAMPLE_RATE = 48000;
 const BLOCK_MS = (FRAMES / SAMPLE_RATE) * 1000;
-const PREFILL_BLOCKS = 24;
-const IDLE_LEAD_BLOCKS = 4;
+const LEAD_BLOCKS = 4;
+const LIVE_FRAMES = 8192;    // ring of sound card input
+const MAX_PENDING = 4800;    // never fall further behind the sound card
 const LIVE_RMS = 0.01;
 
 let Module = null;
@@ -24,16 +25,20 @@ let inputMode = "tone";
 let toneHz = 220;
 let tonePhase = 0;
 let wavSamples = null;
-let wavOffset = 0;
-let micQueue = [];
+let wavFrame = 0;            // shared by both WAV files, so they stay together
+let soundCard = null;
+let lastTick = -Infinity;
+let pending = 0;             // frames the sound card is waiting for
+let liveEnd = 0;
+let cardFrame = 0;           // the last frame the sound card sent
+let liveMap = { in1: 0, in2: 0, in3: 1 };
+const live = new Float32Array(LIVE_FRAMES * 4);
 let in3On = false;
 let in3Mode = "tone";
 let in3ToneHz = 110;
 let in3TonePhase = 0;
 let in3KickFrame = 0;
 let in3WavSamples = null;
-let in3WavOffset = 0;
-let in3MicQueue = [];
 let paceOrigin = 0;
 let pacedBlocks = 0;
 let paceTimer = 0;
@@ -84,14 +89,15 @@ function resetPace() {
   pacedBlocks = 0;
 }
 
-function leadBlocks() {
-  return audioOn ? PREFILL_BLOCKS : IDLE_LEAD_BLOCKS;
+function blocksDue() {
+  if (!paceOrigin) return LEAD_BLOCKS;
+  const elapsed = performance.now() - paceOrigin;
+  return Math.floor(elapsed / BLOCK_MS) + LEAD_BLOCKS;
 }
 
-function blocksDue() {
-  if (!paceOrigin) return leadBlocks();
-  const elapsed = performance.now() - paceOrigin;
-  return Math.floor(elapsed / BLOCK_MS) + leadBlocks();
+// With audio on, the sound card asks for each block. Otherwise use the clock.
+function soundCardRuns() {
+  return audioOn && performance.now() - lastTick < 200;
 }
 
 function scheduleLoop() {
@@ -100,17 +106,53 @@ function scheduleLoop() {
     clearTimeout(paceTimer);
     paceTimer = 0;
   }
-  const due = blocksDue();
-  if (pacedBlocks < due) {
-    pump.port2.postMessage(0);
-    return;
+  let wait = 100;
+  if (soundCardRuns()) {
+    paceOrigin = 0;
+  } else {
+    if (!paceOrigin) resetPace();
+    if (pacedBlocks < blocksDue()) {
+      pump.port2.postMessage(0);
+      return;
+    }
+    const nextAt = paceOrigin + (pacedBlocks - LEAD_BLOCKS) * BLOCK_MS;
+    wait = Math.min(8, Math.max(1, nextAt - performance.now()));
   }
-  const nextAt = paceOrigin + (pacedBlocks - leadBlocks()) * BLOCK_MS;
-  const wait = Math.max(1, nextAt - performance.now());
   paceTimer = setTimeout(() => {
     paceTimer = 0;
     loop();
-  }, Math.min(wait, 8));
+  }, wait);
+}
+
+function onSoundCard(event) {
+  const { frames, samples } = event.data;
+  if (!audioOn) return;
+  lastTick = performance.now();
+  for (let i = 0; i < frames; i++) {
+    for (let c = 0; c < 4; c++) live[liveEnd * 4 + c] = samples ? samples[i * 4 + c] : 0;
+    liveEnd = (liveEnd + 1) % LIVE_FRAMES;
+  }
+  cardFrame = event.data.end;
+  pending += frames;
+  if (pending > MAX_PENDING) pending = frames;
+  while (running && pending >= FRAMES) {
+    if (!runBlock()) return;
+    pending -= FRAMES;
+  }
+  if (running) report();
+}
+
+function liveSample(i, channel) {
+  return live[((liveEnd - pending + i + LIVE_FRAMES) % LIVE_FRAMES) * 4 + channel];
+}
+
+function advanceWavs() {
+  const main = inputMode === "wav" && wavSamples ? wavSamples.length / 2 : 0;
+  const side = in3Mode === "wav" && in3WavSamples ? in3WavSamples.length : 0;
+  wavFrame += FRAMES;
+  // The shorter file loops. When the longer one ends, both start again.
+  const longest = Math.max(main, side);
+  if (longest && wavFrame >= longest) wavFrame %= longest;
 }
 
 function rms(sumSq, count) {
@@ -130,20 +172,16 @@ function fillInput() {
       tonePhase += step;
     }
   } else if (inputMode === "wav" && wavSamples) {
-    for (let i = 0; i < BLOCK; i++) {
-      dest[i] = wavSamples[wavOffset] || 0;
-      wavOffset++;
-      if (wavOffset >= wavSamples.length) wavOffset = 0;
+    const count = wavSamples.length / 2;
+    for (let i = 0; i < FRAMES; i++) {
+      const at = (wavFrame + i) % count;
+      dest[i * 2] = wavSamples[at * 2];
+      dest[i * 2 + 1] = wavSamples[at * 2 + 1];
     }
-  } else if (inputMode === "mic") {
-    let written = 0;
-    while (written < BLOCK && micQueue.length) {
-      const chunk = micQueue[0];
-      const take = Math.min(BLOCK - written, chunk.length);
-      dest.set(chunk.subarray(0, take), written);
-      written += take;
-      if (take === chunk.length) micQueue.shift();
-      else micQueue[0] = chunk.subarray(take);
+  } else if (inputMode === "live") {
+    for (let i = 0; i < FRAMES; i++) {
+      dest[i * 2] = liveSample(i, liveMap.in1);
+      dest[i * 2 + 1] = liveSample(i, liveMap.in2);
     }
   }
   let sq1 = 0;
@@ -182,20 +220,10 @@ function fillSidechain() {
     }
   } else if (in3Mode === "wav" && in3WavSamples) {
     for (let i = 0; i < FRAMES; i++) {
-      dest[i] = in3WavSamples[in3WavOffset] || 0;
-      in3WavOffset++;
-      if (in3WavOffset >= in3WavSamples.length) in3WavOffset = 0;
+      dest[i] = in3WavSamples[(wavFrame + i) % in3WavSamples.length];
     }
-  } else if (in3Mode === "mic") {
-    let written = 0;
-    while (written < FRAMES && in3MicQueue.length) {
-      const chunk = in3MicQueue[0];
-      const take = Math.min(FRAMES - written, chunk.length);
-      dest.set(chunk.subarray(0, take), written);
-      written += take;
-      if (take === chunk.length) in3MicQueue.shift();
-      else in3MicQueue[0] = chunk.subarray(take);
-    }
+  } else if (in3Mode === "live" && audioOn) {
+    for (let i = 0; i < FRAMES; i++) dest[i] = liveSample(i, 2 + liveMap.in3);
   }
   let sq = 0;
   for (let i = 0; i < FRAMES; i++) sq += dest[i] * dest[i];
@@ -221,7 +249,7 @@ function postLevels() {
 async function boot(bytes) {
   if (!Module) {
     Module = await createKfModule({
-      locateFile: (path) => new URL(path + "?v=boot19", import.meta.url).href,
+      locateFile: (path) => new URL(path + "?v=boot20", import.meta.url).href,
     });
   }
   if (machine) {
@@ -252,37 +280,29 @@ async function boot(bytes) {
   loop();
 }
 
-function loop() {
-  if (!running || !machine) return;
-  ensureBuffers();
+function fail() {
+  running = false;
+  self.postMessage({ type: "error", text: stopReason() });
+  return false;
+}
 
-  const t0 = performance.now();
-  let blocks = 0;
-  const hasAudio = Module._kf_audio_callbacks(machine) > 0;
-  const due = blocksDue();
-  while (blocks < 32 && pacedBlocks < due && performance.now() - t0 < 8) {
-    fillInput();
-    fillSidechain();
-    if (hasAudio) {
-      Module._kf_set_sidechain(machine, in3Ptr, FRAMES);
-      if (Module._kf_run_audio_block(machine, inPtr, outPtr, FRAMES) !== 0) {
-        running = false;
-        self.postMessage({ type: "error", text: stopReason() });
-        return;
-      }
-      if (audioOn) {
-        const samples = Module.HEAPF32.slice(outPtr >>> 2, (outPtr >>> 2) + BLOCK);
-        self.postMessage({ type: "audio", samples }, [samples.buffer]);
-      }
-    } else if (Module._kf_run_idle(machine, 1000) !== 0) {
-      running = false;
-      self.postMessage({ type: "error", text: stopReason() });
-      return;
-    }
-    blocks++;
-    pacedBlocks++;
+function runBlock() {
+  fillInput();
+  fillSidechain();
+  advanceWavs();
+  if (Module._kf_audio_callbacks(machine) === 0) {
+    return Module._kf_run_idle(machine, 1000) === 0 || fail();
   }
+  Module._kf_set_sidechain(machine, in3Ptr, FRAMES);
+  if (Module._kf_run_audio_block(machine, inPtr, outPtr, FRAMES) !== 0) return fail();
+  if (audioOn && soundCard) {
+    const samples = Module.HEAPF32.slice(outPtr >>> 2, (outPtr >>> 2) + BLOCK);
+    soundCard.postMessage({ samples, end: cardFrame - pending + FRAMES }, [samples.buffer]);
+  }
+  return true;
+}
 
+function report() {
   const now = performance.now();
   const audio = Module._kf_audio_callbacks(machine);
   if (now - lastFrame >= 16) {
@@ -300,6 +320,22 @@ function loop() {
     });
     lastAudio = audio;
     lastWall = now;
+  }
+}
+
+function loop() {
+  if (!running || !machine) return;
+  if (!soundCardRuns()) {
+    if (!paceOrigin) resetPace();
+    const t0 = performance.now();
+    const due = blocksDue();
+    let blocks = 0;
+    while (blocks < 32 && pacedBlocks < due && performance.now() - t0 < 8) {
+      if (!runBlock()) return;
+      blocks++;
+      pacedBlocks++;
+    }
+    report();
   }
   scheduleLoop();
 }
@@ -322,31 +358,31 @@ self.onmessage = async (event) => {
       Module._kf_set_footswitch(machine, msg.index, msg.pressed ? 1 : 0);
     } else if (msg.type === "audio") {
       audioOn = !!msg.on;
-      if (audioOn) resetPace();
+      pending = 0;
+      lastTick = audioOn ? performance.now() : -Infinity;
+      paceOrigin = 0;
       if (running) scheduleLoop();
+    } else if (msg.type === "sound-card") {
+      soundCard = msg.port;
+      soundCard.onmessage = onSoundCard;
+    } else if (msg.type === "live-map") {
+      liveMap = msg.map;
+    } else if (msg.type === "rewind") {
+      wavFrame = 0;
+      in3KickFrame = 0;
     } else if (msg.type === "input") {
       inputMode = msg.mode || "silence";
       if (msg.toneHz) toneHz = msg.toneHz;
     } else if (msg.type === "wav") {
       wavSamples = new Float32Array(msg.samples);
-      wavOffset = 0;
       inputMode = "wav";
-    } else if (msg.type === "mic") {
-      micQueue.push(new Float32Array(msg.samples));
-      if (micQueue.length > 32) micQueue.splice(0, micQueue.length - 32);
-      inputMode = "mic";
     } else if (msg.type === "in3") {
       in3On = !!msg.on;
       if (msg.mode) in3Mode = msg.mode;
       if (msg.toneHz) in3ToneHz = msg.toneHz;
     } else if (msg.type === "in3-wav") {
       in3WavSamples = new Float32Array(msg.samples);
-      in3WavOffset = 0;
       in3Mode = "wav";
-    } else if (msg.type === "in3-mic") {
-      in3MicQueue.push(new Float32Array(msg.samples));
-      if (in3MicQueue.length > 32) in3MicQueue.splice(0, in3MicQueue.length - 32);
-      in3Mode = "mic";
     }
   } catch (err) {
     running = false;

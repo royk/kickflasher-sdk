@@ -115,7 +115,7 @@ knob, button, and footswitch changes into the core. A `.bin` or `.elf` can
 be dropped on the page. The page uses a CSS pedal mock, latches a
 footswitch click, and holds a switch long enough for firmware debounce.
 IN 1 and IN 2 stay silent until Start audio, then feed the selected source
-(220 Hz tone, silence, a WAV file, or the microphone) to the stereo codec.
+(220 Hz tone, silence, a WAV file, or an audio interface) to the stereo codec.
 IN 3 is a separate sidechain source with its own Start control. Start IN 3
 feeds those samples into the firmware. Custom firmware reads them with
 `hw.GetSidechain(i)` in the audio callback. Jacks at the top of the pedal
@@ -137,3 +137,23 @@ On this machine that run kept framebuffer hash `502c4a4f`, `audio=1029`,
 `fb=76800`, `effect=0`, and `spi1=307283`. Boot took about 1.1 s and one
 UI frame about 31 ms. The Wasm interpreter took about 7.4 s to boot and
 258 ms for the same frame.
+
+### Playing through an audio interface
+
+Use Chrome. Set a source to **Audio interface**, allow the microphone, and pick
+the device. IN 1 / IN 2 and IN 3 each have their own device and channel.
+
+Chrome on macOS only passes inputs 1 and 2 of an interface, however many it has:
+
+- One interface: input 1 feeds IN 1 and IN 2, input 2 feeds IN 3. This is the
+  default.
+- Two interfaces: one feeds IN 1 and IN 2 in stereo, the other feeds IN 3.
+
+Under **Output**, play through the interface too. Set it to 48 kHz, turn off its
+direct monitoring, and do not use speakers near a microphone. The page shows the
+delay the browser reports. **Measure delay with a cable** plays a pulse: connect
+an output to the input that feeds IN 1, and turn the output down first. Raise the
+safety buffer if there are dropouts.
+
+WAV files on IN 1 / IN 2 and IN 3 stay in sync. **Start all inputs together**
+starts both from the beginning. The shorter one loops until the longer one ends.

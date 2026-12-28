@@ -234,6 +234,8 @@
       border-radius: 12px;
       padding: 16px;
     }
+    [hidden] { display: none !important; }
+    #delay { color: var(--muted); min-height: 1.4em; margin-bottom: 12px; }
     .row { display: flex; gap: 10px; flex-wrap: wrap; margin: 0 0 12px; }
     label { display: grid; gap: 4px; flex: 1; min-width: 140px; color: var(--muted); }
     button.chrome, .file, select {
@@ -337,10 +339,22 @@
                 <option value="tone" selected>220 Hz tone</option>
                 <option value="silence">Silence</option>
                 <option value="wav">WAV file</option>
-                <option value="mic">Microphone</option>
+                <option value="live">Audio interface</option>
               </select>
             </label>
             <input id="wav-file" class="file" type="file" accept="audio/*" hidden>
+          </div>
+          <div class="row" id="live-main" hidden>
+            <label>Interface
+              <select id="main-device"><option value="">Default input</option></select>
+            </label>
+            <label>Channels
+              <select id="main-channels">
+                <option value="both1" selected>Input 1 to IN 1 and IN 2</option>
+                <option value="both2">Input 2 to IN 1 and IN 2</option>
+                <option value="stereo">Input 1 to IN 1, input 2 to IN 2</option>
+              </select>
+            </label>
           </div>
         </div>
         <div class="group">
@@ -353,11 +367,46 @@
                 <option value="kick">Kick drum, 120 BPM</option>
                 <option value="silence">Silence</option>
                 <option value="wav">WAV file</option>
-                <option value="mic">Microphone</option>
+                <option value="live">Audio interface</option>
               </select>
             </label>
             <input id="wav-file-in3" class="file" type="file" accept="audio/*" hidden>
           </div>
+          <div class="row" id="live-side" hidden>
+            <label>Interface
+              <select id="side-device"><option value="">Default input</option></select>
+            </label>
+            <label>Channel
+              <select id="side-channel">
+                <option value="0">Input 1</option>
+                <option value="1" selected>Input 2</option>
+              </select>
+            </label>
+          </div>
+          <div class="row">
+            <button class="chrome" id="start-all" type="button">Start all inputs together</button>
+          </div>
+        </div>
+        <div class="group">
+          <h2>Output</h2>
+          <div class="row">
+            <label>Play through
+              <select id="output-device"><option value="">Default output</option></select>
+            </label>
+            <label>Safety buffer, live input
+              <select id="reserve">
+                <option value="2">2 ms</option>
+                <option value="5" selected>5 ms</option>
+                <option value="12">12 ms</option>
+                <option value="24">24 ms</option>
+              </select>
+            </label>
+          </div>
+          <div class="row">
+            <button class="chrome" id="list-devices" type="button">List devices</button>
+            <button class="chrome" id="measure" type="button">Measure delay with a cable</button>
+          </div>
+          <div id="delay"></div>
         </div>
         <div id="drop">Drop a Kickflasher .bin or .elf here</div>
         <div class="group" id="label-panel">
@@ -390,6 +439,6 @@
       </div>
     </div>
   </main>
-  <script type="module" src="./panel.js?v=boot19"></script>
+  <script type="module" src="./panel.js?v=boot20"></script>
 </body>
 </html>
