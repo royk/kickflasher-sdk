@@ -36,7 +36,7 @@ Treat the SDK root as `KICKFLASHER_SDK_DIR`.
 | `src/kickflasher_tft.h` | 320x240 RGB565 TFT helpers |
 | `src/kickflasher_rings.h` | Two WS2812 rings, 12 pixels each |
 | `sdk.mk` | Adds the three `src/*.cpp` files and include paths |
-| `firmware/` | Stock Drive + Tremolo image |
+| `firmware/` | Stock Drive, Tremolo, and Ducker image |
 | `examples/Blink` | Rings |
 | `examples/Controls` | Knobs, buttons, footswitches, TFT, rings |
 | `examples/Passthrough` | Stereo audio, knob 1 as level, TFT |
@@ -140,7 +140,8 @@ Start from the README first-firmware sketch or `examples/Passthrough`.
 
 ### 4. Build
 
-Default link is internal flash (128 KB on the STM32H750):
+`sdk.mk` builds for the Daisy bootloader (`APP_TYPE=BOOT_SRAM`): stored in QSPI
+flash, copied to RAM to run, at most 480 KB.
 
 ```
 make -C path/to/firmware
@@ -148,21 +149,27 @@ make -C path/to/firmware
 
 Outputs: `path/to/firmware/build/<TARGET>.elf` and `.bin`.
 
-README flash commands, only when a Daisy is attached:
+Variables and the stack share 128 KB of DTCM. Put large buffers in SDRAM with
+`DSY_SDRAM_BSS`, and DMA buffers in `DMA_BUFFER_MEM_SECTION`.
+
+README flash command, only when a pedal is attached. It waits for the pedal: hold
+both footswitches for 1.5 s, or power it off and on.
 
 ```
-make -C path/to/firmware program-dfu
+make -C path/to/firmware flash
 ```
 
-Larger images, from the SDK README:
+Images over 480 KB, from the SDK README:
 
 ```
 make -C path/to/firmware APP_TYPE=BOOT_QSPI
-make -C path/to/firmware program-dfu APP_TYPE=BOOT_QSPI
+make -C path/to/firmware flash APP_TYPE=BOOT_QSPI
 ```
 
-For emulator checks, build the default internal-flash image. The emulator
-`.bin` loader copies at most 128 KB to `0x08000000`.
+The update shortcut comes from `hw.ProcessDigitalControls()` (part of
+`ProcessAllControls()`). Always call one of them, so that the pedal can be
+updated without opening it, and do not use both footswitches held for anything
+else.
 
 ### 5. Check in the local emulator
 
@@ -174,7 +181,7 @@ emu/.venv/bin/pip install unicorn
 make -C emu
 ```
 
-Native core (ELF or internal-flash BIN):
+Native core (ELF or BIN, any `APP_TYPE`):
 
 ```
 emu/kf_emu_native --elf path/to/build/MyFirmware.elf --ppm /tmp/kf.ppm
@@ -222,7 +229,8 @@ The emulator panel shows the SDRAM framebuffer, not a decoded ST7789 stream.
 - Makefile includes `sdk.mk` and libDaisy `core/Makefile`
 - Sources include `kickflasher.h` and use `Kickflasher` members listed above
 - `make` produces `build/<TARGET>.elf` and `build/<TARGET>.bin`
-- Internal-flash `.bin` is at most 128 KB
+- `.bin` is at most 480 KB, and DTCMRAM stays well under 128 KB to leave room for the stack
+- Holding both footswitches still reaches UPDATE MODE
 - `emu/kf_emu_native --elf ...` exits 0 after `hw.Init()`
 - `--ppm` image matches the intended screen when the firmware draws
 - Audio firmware can be checked with `--tone` and `--wav-out`

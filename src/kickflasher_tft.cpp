@@ -1,4 +1,5 @@
 #include "kickflasher_tft.h"
+#include <cstring>
 
 using namespace daisy;
 
@@ -6,7 +7,13 @@ namespace kickflasher
 {
 namespace
 {
-uint16_t DSY_SDRAM_BSS tft_framebuffer[kTftWidth * kTftHeight];
+// First what the panel shows, then the frame being drawn. The emulator expects
+// the first one at the start of SDRAM.
+uint16_t DSY_SDRAM_BSS tft_framebuffer[2][kTftWidth * kTftHeight];
+
+// Update() compares and sends tiles of this size.
+constexpr int kTileWidth  = 16;
+constexpr int kTileHeight = 8;
 
 constexpr uint8_t kSwReset  = 0x01;
 constexpr uint8_t kSlpOut   = 0x11;
@@ -35,7 +42,8 @@ constexpr uint8_t kMadCtlLandscape = 0x60;
 
 void Tft::Init()
 {
-    framebuffer_ = tft_framebuffer;
+    shown_       = tft_framebuffer[0];
+    framebuffer_ = tft_framebuffer[1];
 
     SpiHandle::Config spi_cfg;
     spi_cfg.periph               = SpiHandle::Config::Peripheral::SPI_1;
@@ -117,7 +125,7 @@ void Tft::Init()
     System::Delay(20);
 
     Fill(0x0000);
-    Update();
+    UpdateRect(0, 0, kTftWidth, kTftHeight);
     SetBacklight(true);
 }
 
@@ -221,7 +229,30 @@ void Tft::WriteString(int         x,
 
 void Tft::Update()
 {
-    UpdateRect(0, 0, kTftWidth, kTftHeight);
+    for(int y = 0; y < kTftHeight; y += kTileHeight)
+    {
+        int run = -1; // start of the current run of changed tiles
+        for(int x = 0; x <= kTftWidth; x += kTileWidth)
+        {
+            bool changed = false;
+            for(int row = 0; x < kTftWidth && row < kTileHeight; row++)
+            {
+                const int    offset = (y + row) * kTftWidth + x;
+                const size_t bytes  = kTileWidth * sizeof(Color565);
+                if(memcmp(&shown_[offset], &framebuffer_[offset], bytes) == 0)
+                    continue;
+                memcpy(&shown_[offset], &framebuffer_[offset], bytes);
+                changed = true;
+            }
+            if(changed && run < 0)
+                run = x;
+            if(!changed && run >= 0)
+            {
+                Send(run, y, x - run, kTileHeight);
+                run = -1;
+            }
+        }
+    }
 }
 
 void Tft::UpdateRect(int x, int y, int w, int h)
@@ -247,6 +278,15 @@ void Tft::UpdateRect(int x, int y, int w, int h)
     if(w <= 0 || h <= 0)
         return;
 
+    for(int row = y; row < y + h; row++)
+        memcpy(&shown_[row * kTftWidth + x],
+               &framebuffer_[row * kTftWidth + x],
+               w * sizeof(Color565));
+    Send(x, y, w, h);
+}
+
+void Tft::Send(int x, int y, int w, int h)
+{
     SetWindow(static_cast<uint16_t>(x),
               static_cast<uint16_t>(y),
               static_cast<uint16_t>(x + w - 1),
@@ -258,7 +298,7 @@ void Tft::UpdateRect(int x, int y, int w, int h)
     cs_.Write(false);
     for(int row = 0; row < h; row++)
     {
-        const Color565* src = &framebuffer_[(y + row) * kTftWidth + x];
+        const Color565* src = &shown_[(y + row) * kTftWidth + x];
         for(int col = 0; col < w; col++)
         {
             line[col * 2]     = static_cast<uint8_t>(src[col] >> 8);

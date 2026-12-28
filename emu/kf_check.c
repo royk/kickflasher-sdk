@@ -5,6 +5,7 @@
  */
 
 #include "kf_emu.h"
+#include "kf_image.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -12,7 +13,7 @@
 #include <string.h>
 #include <time.h>
 
-#define DRIVE_HASH 0x502c4a4fu
+#define DRIVE_HASH KF_DRIVE_HASH
 #define TONE_HZ 220.f
 #define TONE_BLOCKS 300
 #define TONE_SKIP_FRAMES 960
@@ -42,8 +43,7 @@ static uint32_t fb_hash(KfMachine *m)
 static int settle_drive(KfMachine *m)
 {
     for (int i = 0; i < 400; i++) {
-        uint32_t pc = kf_pc(m);
-        if (pc >= 0x080082b8u && pc <= 0x080082e2u && kf_fb_nonzero(m) == KF_FB_PIXELS)
+        if (kf_fb_nonzero(m) == KF_FB_PIXELS && fb_hash(m) == DRIVE_HASH)
             return 0;
         if (kf_run_slice(m, 80000) != 0)
             return -1;
@@ -80,7 +80,7 @@ static int check_boot_and_drive(KfMachine *m)
                  kf_pc(m), kf_audio_callbacks(m), kf_spi1_bytes(m), kf_fb_nonzero(m));
         return fail("boot", buf);
     }
-    if (kf_audio_callbacks(m) < 8 || kf_fb_nonzero(m) < 1000 || kf_spi1_bytes(m) < 200000)
+    if (kf_audio_callbacks(m) < 8 || kf_fb_nonzero(m) < 1000 || kf_spi1_bytes(m) < 153600)
         return fail("boot", "stock firmware did not reach audio and a drawn screen");
     if (kf_effect_index(m) != 0)
         return fail("boot", "stock firmware did not start on Drive");
@@ -245,6 +245,69 @@ static int check_knobs(KfMachine *m)
     return 0;
 }
 
+static double ducked_rms(KfMachine *m, float key_level, int blocks)
+{
+    float in[KF_AUDIO_FRAMES * 2], out[KF_AUDIO_FRAMES * 2], key[KF_AUDIO_FRAMES];
+    double phase = 0.0, sumsq = 0.0;
+    int counted = 0;
+    for (int i = 0; i < blocks; i++) {
+        for (int f = 0; f < KF_AUDIO_FRAMES; f++) {
+            float s = sinf((float)phase);
+            in[f * 2] = in[f * 2 + 1] = 0.2f * s;
+            key[f] = key_level * s;
+            phase += 2.0 * 3.141592653589793 * TONE_HZ / KF_SAMPLE_RATE;
+        }
+        kf_set_sidechain(m, key, KF_AUDIO_FRAMES);
+        if (kf_run_audio_block(m, in, out, KF_AUDIO_FRAMES) != 0)
+            return -1.0;
+        for (int f = 0; f < KF_AUDIO_FRAMES && i >= blocks / 2; f++, counted++)
+            sumsq += (double)out[f * 2] * out[f * 2];
+    }
+    kf_set_sidechain(m, NULL, 0);
+    return sqrt(sumsq / counted);
+}
+
+/* Also checks that a short tap of a button is enough. */
+static int check_ducker(KfMachine *m)
+{
+    double t0 = now_sec();
+    kf_set_button(m, 1, 1);
+    int rc = pump_audio(m, 30);
+    kf_set_button(m, 1, 0);
+    if (rc != 0 || pump_audio(m, 30) != 0)
+        return fail("ducker", "emulator froze");
+    if (kf_effect_index(m) != 2)
+        return fail("ducker", "a 30 ms tap on Next FX did not reach the Ducker");
+    double open = ducked_rms(m, 0.f, 200), ducked = ducked_rms(m, 0.5f, 200);
+    if (open < 0.12 || open > 0.16 || ducked < 0.0 || ducked > open * 0.5) {
+        char buf[80];
+        snprintf(buf, sizeof(buf), "rms open=%.4f ducked=%.4f", open, ducked);
+        return fail("ducker", buf);
+    }
+    printf("PASS ducker open=%.4f ducked=%.4f sec=%.3f\n", open, ducked, now_sec() - t0);
+    return 0;
+}
+
+/* Last check: it resets the pedal into the bootloader. */
+static int check_update_mode(KfMachine *m)
+{
+    double t0 = now_sec();
+    uint32_t status = 0;
+    kf_set_footswitch(m, 0, 1);
+    kf_set_footswitch(m, 1, 1);
+    for (int i = 0; i < 1000 && status != KF_BOOT_WAIT; i++) {
+        if (kf_run_idle(m, 20000) != 0)
+            break;
+        kf_mem_read(m, KF_BOOT_STATUS_ADDR, &status, sizeof(status));
+    }
+    kf_set_footswitch(m, 0, 0);
+    kf_set_footswitch(m, 1, 0);
+    if (status != KF_BOOT_WAIT)
+        return fail("update-mode", "holding both footswitches did not ask for the bootloader");
+    printf("PASS update-mode hash=%08x sec=%.3f\n", fb_hash(m), now_sec() - t0);
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     const char *elf = "firmware/build/Kickflasher.elf";
@@ -281,6 +344,10 @@ int main(int argc, char **argv)
         rc |= check_next_fx(m);
     if (rc == 0)
         rc |= check_knobs(m);
+    if (rc == 0)
+        rc |= check_ducker(m);
+    if (rc == 0)
+        rc |= check_update_mode(m);
 
     kf_destroy(m);
     if (wasm_note)

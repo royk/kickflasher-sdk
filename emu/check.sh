@@ -28,7 +28,7 @@ if [ -f emu/web/kf_emu.js ]; then
     fresh kf_emu panel build_jit_panel.sh
 fi
 
-make -C emu kf_check kf_insn_check
+make -C emu kf_check kf_insn_check kf_emu_native
 
 # Every instruction form: Unicorn checks the interpreter, and the interpreter
 # checks the Wasm JIT.
@@ -44,6 +44,11 @@ else
     WASM_FLAG=--wasm-skipped
 fi
 
+# A raw .bin has no symbols or addresses: its vector table has to place it.
+bin_out=$(mktemp)
+emu/kf_check --elf firmware/build/Kickflasher.bin >"$bin_out" 2>&1 &
+bin_pid=$!
+
 # Fail the suite if the native emulator hangs.
 python3 - "$WASM_FLAG" <<'PY'
 import subprocess, sys
@@ -58,6 +63,16 @@ except subprocess.TimeoutExpired:
     sys.exit(1)
 sys.exit(rc)
 PY
+
+# The .bin run started above, next to the ELF run.
+if wait "$bin_pid"; then
+    echo "PASS bin"
+else
+    cat "$bin_out"
+    echo "FAIL bin: the same checks failed on firmware/build/Kickflasher.bin" >&2
+    exit 1
+fi
+rm -f "$bin_out"
 
 if [ -z "$WASM_FLAG" ]; then
     wasm_out=$(mktemp)

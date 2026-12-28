@@ -1,9 +1,12 @@
-// Stock Kickflasher firmware: Drive and Tremolo.
+// Stock Kickflasher firmware: Drive, Tremolo and Ducker.
 // Knobs edit the four parameters on the current screen.
 // Left two buttons change effect. Right two buttons change screen.
+// The SDK turns holding both footswitches for 1.5 s into update mode.
 #include <cmath>
 #include <cstdio>
 #include "daisysp.h"
+#include "Ducker.h"
+#include "PressScene.h"
 #include "kickflasher.h"
 
 using namespace daisy;
@@ -22,6 +25,7 @@ enum EffectId
 {
     EFFECT_DRIVE,
     EFFECT_TREMOLO,
+    EFFECT_DUCKER,
     EFFECT_LAST
 };
 
@@ -64,17 +68,30 @@ static Effect effects[EFFECT_LAST] = {
       {"STEREO", 0.00f},
       {"SMOOTH", 0.20f},
       {"PULSE", 0.50f}}},
+    {"DUCKER",
+     {{duck::kParams[0].name, duck::kParams[0].value},
+      {duck::kParams[1].name, duck::kParams[1].value},
+      {duck::kParams[2].name, duck::kParams[2].value},
+      {duck::kParams[3].name, duck::kParams[3].value},
+      {duck::kParams[4].name, duck::kParams[4].value},
+      {duck::kParams[5].name, duck::kParams[5].value},
+      {duck::kParams[6].name, duck::kParams[6].value},
+      {duck::kParams[7].name, duck::kParams[7].value}}},
 };
+static_assert(static_cast<int>(duck::kParamCount) == static_cast<int>(kParamsPerEffect), "Ducker fills two screens");
 
 static int  effect_index = 0;
 static int  screen_index = 0;
 static bool bypass       = false;
 static bool caught[Kickflasher::KNOB_LAST];
+static float last_knob[Kickflasher::KNOB_LAST];
 
 static Overdrive drive_l, drive_r;
 static OnePole   hp_l, hp_r, tone_l, tone_r;
 static Oscillator lfo;
 static OnePole    lfo_smooth;
+static duck::Ducker   ducker;
+static ui::PressScene press_scene;
 
 static volatile float p_drive  = 0.35f;
 static volatile float p_tone   = 0.70f;
@@ -146,6 +163,10 @@ static void PublishParams()
     p_pulse  = t[7].value;
     p_effect = effect_index;
     p_bypass = bypass;
+
+    for(int i = 0; i < kParamsPerEffect; i++)
+        ducker.setParam(i, effects[EFFECT_DUCKER].param[i].value);
+    ducker.setBypass(bypass);
 }
 
 static void ApplyDriveControls()
@@ -198,10 +219,68 @@ static float ProcessTremolo(float in, float mod)
     return Lerpf(in, wet, p_mix) * p_level;
 }
 
+// Runs in the audio callback, every millisecond: a switch needs eight readings to
+// debounce, and drawing the screen takes far longer than that.
+static void HandleControls()
+{
+    if(hw.button1.RisingEdge())
+    {
+        effect_index = (effect_index + EFFECT_LAST - 1) % EFFECT_LAST;
+        screen_index = 0;
+        UncatchKnobs();
+    }
+    if(hw.button2.RisingEdge())
+    {
+        effect_index = (effect_index + 1) % EFFECT_LAST;
+        screen_index = 0;
+        UncatchKnobs();
+    }
+    if(hw.button3.RisingEdge())
+    {
+        screen_index = (screen_index + kScreenCount - 1) % kScreenCount;
+        UncatchKnobs();
+    }
+    if(hw.button4.RisingEdge())
+    {
+        screen_index = (screen_index + 1) % kScreenCount;
+        UncatchKnobs();
+    }
+    if(hw.footswitch1.RisingEdge())
+        bypass = !bypass;
+
+    for(int i = 0; i < Kickflasher::KNOB_LAST; i++)
+    {
+        float knob  = hw.GetKnobValue(static_cast<Kickflasher::Knob>(i));
+        Param& slot = ScreenParam(i);
+        // Take over when the knob comes near the stored value or jumps past it.
+        if(fabsf(knob - slot.value) <= kCatchWindow
+           || (knob - slot.value) * (last_knob[i] - slot.value) < 0.f)
+            caught[i] = true;
+        if(caught[i])
+            slot.value = knob;
+        last_knob[i] = knob;
+    }
+
+    PublishParams();
+}
+
 void AudioCallback(AudioHandle::InputBuffer  in,
                    AudioHandle::OutputBuffer out,
                    size_t                    size)
 {
+    hw.ProcessAllControls();
+    HandleControls();
+
+    // The ducker fades its own bypass and keeps its picture moving.
+    if(p_effect == EFFECT_DUCKER)
+    {
+        float key[48];
+        for(size_t i = 0; i < size; i++)
+            key[i] = hw.GetSidechain(i);
+        ducker.process(in[0], in[1], key, out[0], out[1], size);
+        return;
+    }
+
     if(p_bypass)
     {
         for(size_t i = 0; i < size; i++)
@@ -235,62 +314,46 @@ void AudioCallback(AudioHandle::InputBuffer  in,
     }
 }
 
-static void HandleControls()
+static void DrawDucker(float dt)
 {
-    if(hw.button1.RisingEdge())
-    {
-        effect_index = (effect_index + EFFECT_LAST - 1) % EFFECT_LAST;
-        screen_index = 0;
-        UncatchKnobs();
-    }
-    if(hw.button2.RisingEdge())
-    {
-        effect_index = (effect_index + 1) % EFFECT_LAST;
-        screen_index = 0;
-        UncatchKnobs();
-    }
-    if(hw.button3.RisingEdge())
-    {
-        screen_index = (screen_index + kScreenCount - 1) % kScreenCount;
-        UncatchKnobs();
-    }
-    if(hw.button4.RisingEdge())
-    {
-        screen_index = (screen_index + 1) % kScreenCount;
-        UncatchKnobs();
-    }
-    if(hw.footswitch1.RisingEdge())
-        bypass = !bypass;
-
+    ui::PanelState panel;
+    panel.screen = screen_index;
+    panel.bypass = bypass;
     for(int i = 0; i < Kickflasher::KNOB_LAST; i++)
     {
-        float knob  = hw.GetKnobValue(static_cast<Kickflasher::Knob>(i));
-        Param& slot = ScreenParam(i);
-        if(!caught[i])
-        {
-            if(fabsf(knob - slot.value) <= kCatchWindow)
-                caught[i] = true;
-        }
-        if(caught[i])
-            slot.value = knob;
+        panel.value[i]  = effects[EFFECT_DUCKER].param[panel.screen * 4 + i].value;
+        panel.knob[i]   = last_knob[i];
+        panel.caught[i] = caught[i];
     }
-
-    PublishParams();
+    press_scene.update(dt, ducker, panel,
+                       duck::thresholdDb(effects[EFFECT_DUCKER].param[duck::kThresh].value));
+    ui::Canvas canvas(hw.display.Framebuffer());
+    press_scene.draw(canvas);
+    hw.display.Update();
 }
 
-static void DrawUi()
+static void DrawUi(float dt)
 {
+    // The controls can change at any moment. Draw one frame from one state.
+    const int effect = effect_index;
+    const int page   = screen_index;
+    if(effect == EFFECT_DUCKER)
+    {
+        DrawDucker(dt);
+        return;
+    }
+
     char line[24];
     hw.display.Fill(kBg);
 
-    hw.display.WriteString(12, 10, effects[effect_index].name, Font_11x18, kAmber, kBg);
-    snprintf(line, sizeof(line), "%d/%d", screen_index + 1, kScreenCount);
+    hw.display.WriteString(12, 10, effects[effect].name, Font_11x18, kAmber, kBg);
+    snprintf(line, sizeof(line), "%d/%d", page + 1, kScreenCount);
     hw.display.WriteString(250, 14, line, Font_7x10, kFg, kBg);
     hw.display.WriteString(12, 36, bypass ? "BYPASS" : "ON", Font_7x10, bypass ? kDim : kCyan, kBg);
 
     for(int i = 0; i < Kickflasher::KNOB_LAST; i++)
     {
-        Param& slot = ScreenParam(i);
+        Param& slot = effects[effect].param[page * 4 + i];
         int    x    = 12 + i * 76;
         int    bar  = static_cast<int>(slot.value * 60.f);
         Color565 color = caught[i] ? kCyan : kDim;
@@ -310,12 +373,27 @@ static void DrawUi()
     hw.display.Update();
 }
 
+static void DrawMeter(Kickflasher::Ring ring, float lit, ui::Rgb c)
+{
+    for(int i = 0; i < kLedsPerRing; i++)
+    {
+        float a = Clampf(lit - i, 0.f, 1.f) * 0.6f;
+        hw.SetRingLed(ring, i, c.r * a, c.g * a, c.b * a);
+    }
+}
+
 static void DrawRings()
 {
     hw.ClearLeds();
     if(!bypass)
     {
-        if(effect_index == EFFECT_DRIVE)
+        if(effect_index == EFFECT_DUCKER)
+        {
+            // Level of IN 3, and gain reduction at 2 dB per LED.
+            DrawMeter(Kickflasher::RING_LEFT, press_scene.key() * kLedsPerRing, {48, 196, 196});
+            DrawMeter(Kickflasher::RING_RIGHT, press_scene.reduction() * 0.5f, {255, 84, 32});
+        }
+        else if(effect_index == EFFECT_DRIVE)
         {
             hw.SetRing(Kickflasher::RING_LEFT, 180, 70, 10);
             hw.SetRing(Kickflasher::RING_RIGHT, 180, 70, 10);
@@ -350,16 +428,26 @@ int main(void)
     lfo_smooth.Init();
     lfo_smooth.SetFilterMode(OnePole::FILTER_MODE_LOW_PASS);
 
+    ducker.init(sample_rate);
+
+    // Read the knobs once first. Otherwise they seem to turn up from zero and
+    // catch every value they pass.
+    hw.DelayMs(5);
+    hw.ProcessAnalogControls();
+    for(int i = 0; i < Kickflasher::KNOB_LAST; i++)
+        last_knob[i] = hw.GetKnobValue(static_cast<Kickflasher::Knob>(i));
+
     UncatchKnobs();
     PublishParams();
 
     hw.StartAudio(AudioCallback);
 
+    uint32_t last = System::GetNow();
     while(1)
     {
-        hw.ProcessAllControls();
-        HandleControls();
-        DrawUi();
+        uint32_t now = System::GetNow();
+        DrawUi((now - last) * 0.001f);
+        last = now;
         DrawRings();
         hw.DelayMs(16);
     }

@@ -68,12 +68,6 @@ make -C DaisySP
 make -C examples/Passthrough
 ```
 
-Flash with the Daisy bootloader:
-
-```
-make -C examples/Passthrough program-dfu
-```
-
 Firmware can also live outside this clone. Point `KICKFLASHER_SDK_DIR` at
 the SDK and use the same Makefile as the examples:
 
@@ -92,28 +86,71 @@ make -C DaisySP
 make -C /path/to/my-firmware
 ```
 
-The default link is internal flash (128 KB on the STM32H750). Larger
-firmware should build for QSPI:
+## Flashing
+
+The pedal ships with the Daisy bootloader, so new firmware needs only a USB
+cable. Nothing inside the pedal has to be pressed.
+
+```
+make -C examples/Passthrough flash
+```
+
+This waits until the pedal is ready to receive. Either:
+
+- Hold both footswitches for 1.5 s, until the screen says UPDATE MODE. This
+  works in every firmware that calls `hw.ProcessAllControls()` or
+  `hw.ProcessDigitalControls()`.
+- Or disconnect the pedal from power and USB, and connect it again. The
+  bootloader listens for about 2.5 s each time it starts, before it runs the
+  firmware. This works with any firmware, also one that crashes.
+
+`make flash` needs dfu-util 0.10 or later. New firmware replaces the old one and
+leaves the bootloader in place.
+
+### Memory
+
+Firmware is stored in the 8 MB QSPI flash and copied to RAM to run
+(`APP_TYPE=BOOT_SRAM`, set by `sdk.mk`). It may be 480 KB. Variables and the
+stack share 128 KB of DTCM RAM, so put large buffers in SDRAM with
+`DSY_SDRAM_BSS`. DMA cannot reach DTCM: DMA buffers need
+`DMA_BUFFER_MEM_SECTION`.
+
+Larger firmware can run from the QSPI flash itself, up to 7.9 MB but slower. Use
+the same type for both commands:
 
 ```
 make -C examples/Passthrough APP_TYPE=BOOT_QSPI
-make -C examples/Passthrough program-dfu APP_TYPE=BOOT_QSPI
+make -C examples/Passthrough flash APP_TYPE=BOOT_QSPI
 ```
+
+### Installing the bootloader
+
+Needed once per pedal, before it ships. Hold BOOT and tap RESET on the Daisy,
+then:
+
+```
+make -C firmware program-boot
+make -C firmware flash
+```
+
+`APP_TYPE=BOOT_NONE` builds for a board without the bootloader, up to 128 KB.
+Flashing such an image with the BOOT button replaces the bootloader.
 
 ## Stock firmware
 
-`firmware/` is the image a clone can flash as-is. It runs two effects,
-Drive and Tremolo. The four knobs edit the four parameters on the current
+`firmware/` is the image a clone can flash as-is. It runs three
+effects: Drive, Tremolo, and Ducker, a compressor keyed from IN 3. The four knobs edit the four parameters on the current
 screen. The left two buttons change effect. The right two buttons change
 parameter screen. Details are in [firmware/README.md](firmware/README.md).
 
 ```
 make -C firmware
-make -C firmware program-dfu
+make -C firmware flash
 ```
 
 IN 3 is the sidechain jack. In the audio callback, read frame `i` with
-`hw.GetSidechain(i)`. `examples/Sidechain` copies that sample to both outputs.
+`hw.GetSidechain(i)`. The jack is sampled at the audio rate once `StartAdc()`
+has run, and DC is removed. `examples/Sidechain` copies that sample to both outputs.
 
 The same ELF or `.bin` can be booted on this machine without a Daisy attached.
 The Python runner is the debug oracle. The native core is the fast path. The
@@ -169,11 +206,11 @@ int main(void)
 `Init()` brings up the Seed, knobs, buttons, footswitches, TFT, rings, and
 USB MIDI. Call `StartAdc()` before reading knobs. Call `ProcessAllControls()`
 from the main loop, about once per millisecond, so switch debounce can see
-eight 1 kHz samples. A full `display.Update()` blocks that loop; push a
-changed region with `hw.display.UpdateRect()`. Draw to `hw.display` and
+eight 1 kHz samples. `display.Update()` sends only what changed, but a whole new
+screen still blocks that loop for about 100 ms. For quick buttons, call
+`ProcessAllControls()` from the audio callback instead, as the stock firmware does. Draw to `hw.display` and
 keep `Update()`, `UpdateRect()`, and `UpdateLeds()` out of the audio
-callback. Knob filters are initialized at the audio callback rate, so
-`ProcessAnalogControls()` may also run from that callback.
+callback.
 
 ## Board API
 

@@ -22,8 +22,9 @@ inline constexpr Color565 Rgb565(uint8_t r, uint8_t g, uint8_t b)
 
     libDaisy ships SSD130x / SSD1351 drivers and no ST7789 driver, so this
     class is part of the Kickflasher SDK. Drawing happens in a 16-bit
-    framebuffer in SDRAM. Call Update() from the main loop, never from the
-    audio callback.
+    framebuffer in SDRAM and shows after Update() or UpdateRect(), so a frame
+    can be cleared and redrawn without flicker. Call those from the main loop,
+    never from the audio callback.
 */
 class Tft
 {
@@ -48,16 +49,18 @@ class Tft
                      Color565    fg,
                      Color565    bg);
 
-    /** Push the whole framebuffer to the panel over SPI. */
+    /** Show the framebuffer. Only the parts that changed go over SPI: a whole
+        frame takes about 100 ms. */
     void Update();
 
-    /** Push one rectangle of the framebuffer. Clipped to the panel. */
+    /** Send one rectangle, changed or not. Clipped to the panel. */
     void UpdateRect(int x, int y, int w, int h);
 
     Color565* Framebuffer() { return framebuffer_; }
 
   private:
     void Reset();
+    void Send(int x, int y, int w, int h);
     void SendCommand(uint8_t cmd);
     void SendData(const uint8_t* data, size_t size);
     void SendData8(uint8_t data);
@@ -68,7 +71,8 @@ class Tft
     daisy::GPIO      dc_;
     daisy::GPIO      rst_;
     daisy::GPIO      bl_;
-    Color565*        framebuffer_;
+    Color565*        framebuffer_; // drawn into
+    Color565*        shown_;       // what the panel has
 };
 
 } // namespace kickflasher

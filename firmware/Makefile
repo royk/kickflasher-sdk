@@ -1,6 +1,7 @@
 TARGET = Kickflasher
 
-CPP_SOURCES = main.cpp
+CPP_SOURCES = main.cpp Ducker.cpp PressScene.cpp
+CPP_STANDARD = -std=gnu++17
 
 KICKFLASHER_SDK_DIR = ..
 include $(KICKFLASHER_SDK_DIR)/sdk.mk

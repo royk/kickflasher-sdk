@@ -10,6 +10,38 @@ constexpr uint32_t kSidechainMagicAddr = 0x30007F00u;
 constexpr uint32_t kSidechainBufAddr   = 0x30007F04u;
 constexpr uint32_t kSidechainMagic     = 0x4B463353u; // KF3S
 constexpr size_t   kSidechainMax       = 48;
+
+// Under 2 s in all: some firmware has its own 2 s shortcut to the chip's
+// bootloader, which cannot store firmware for this one.
+constexpr float    kUpdateHoldMs = 1500.f;
+constexpr uint32_t kUpdateWaitMs = 400;
+
+bool InInterrupt()
+{
+    return __get_IPSR() != 0;
+}
+
+bool HasBootloader()
+{
+    return System::GetProgramMemoryRegion()
+           != System::MemoryRegion::INTERNAL_FLASH;
+}
+
+// ADC3 writes IN 3 here at the audio rate, about 5 ms. The section name keeps
+// this after libDaisy's own .sram1_bss buffers, whose addresses emu/ relies on.
+constexpr size_t kSidechainRing = 256; // power of two
+uint16_t __attribute__((section(".sram1_bss_sidechain")))
+sidechain_ring[kSidechainRing];
+
+ADC_HandleTypeDef sidechain_adc;
+DMA_HandleTypeDef sidechain_dma;
+
+float RingSample(size_t index)
+{
+    return static_cast<float>(sidechain_ring[index & (kSidechainRing - 1)])
+               / 32768.f
+           - 1.f;
+}
 }
 
 Kickflasher* Kickflasher::active_ = nullptr;
@@ -33,6 +65,7 @@ void Kickflasher::Init(bool boost)
 
 void Kickflasher::DelayMs(size_t del)
 {
+    ServiceUpdateRequest();
     seed.DelayMs(del);
 }
 
@@ -109,10 +142,137 @@ void Kickflasher::CaptureSidechain(size_t size)
         return;
     }
 
-    sidechain.Process();
-    float sample = (sidechain.Value() - 0.5f) * 2.f;
+    if(!sidechain_running_)
+    {
+        // One reading per block. Only good enough for slow signals.
+        sidechain.Process();
+        float sample = (sidechain.Value() - 0.5f) * 2.f;
+        for(size_t i = 0; i < size; i++)
+            sidechain_buf[i] = sample;
+        return;
+    }
+
+    // The timer and the codec run from different PLLs, so a block brings 48
+    // samples give or take one. Stretch what arrived over the block.
+    size_t write = (kSidechainRing - __HAL_DMA_GET_COUNTER(&sidechain_dma))
+                   & (kSidechainRing - 1);
+    if(!sidechain_primed_)
+    {
+        sidechain_primed_ = true;
+        sidechain_read_   = write;
+        sidechain_last_   = RingSample(write - 1);
+        sidechain_dc_x_   = sidechain_last_;
+        sidechain_dc_y_   = 0.f;
+    }
+    size_t arrived = (write - sidechain_read_) & (kSidechainRing - 1);
+    float  step    = static_cast<float>(arrived) / static_cast<float>(size);
+    float  dc_coef = 1.f - 6.2831853f * 10.f / AudioSampleRate();
     for(size_t i = 0; i < size; i++)
-        sidechain_buf[i] = sample;
+    {
+        // Position 0 is the last sample of the previous block.
+        float  pos  = step * static_cast<float>(i + 1);
+        size_t n    = static_cast<size_t>(pos);
+        float  frac = pos - static_cast<float>(n);
+        float  a    = n == 0 ? sidechain_last_ : RingSample(sidechain_read_ + n - 1);
+        float  b    = n < arrived ? RingSample(sidechain_read_ + n) : a;
+        float  x    = a + (b - a) * frac;
+
+        sidechain_dc_y_  = x - sidechain_dc_x_ + dc_coef * sidechain_dc_y_;
+        sidechain_dc_x_  = x;
+        sidechain_buf[i] = sidechain_dc_y_;
+    }
+    if(arrived > 0)
+        sidechain_last_ = RingSample(write - 1);
+    sidechain_read_ = write;
+}
+
+/** Sample IN 3 on ADC3, triggered by TIM15 at the audio rate, into a circular
+    DMA buffer. ADC1 scans the knobs with heavy oversampling, which refreshes
+    each channel only about 4500 times a second. libDaisy uses none of ADC3,
+    TIM15, and DMA2 stream 7. */
+bool Kickflasher::StartSidechainAdc()
+{
+    __HAL_RCC_ADC3_CLK_ENABLE();
+    __HAL_RCC_TIM15_CLK_ENABLE();
+    __HAL_RCC_DMA2_CLK_ENABLE();
+
+    sidechain_dma.Instance                 = DMA2_Stream7;
+    sidechain_dma.Init.Request             = DMA_REQUEST_ADC3;
+    sidechain_dma.Init.Direction           = DMA_PERIPH_TO_MEMORY;
+    sidechain_dma.Init.PeriphInc           = DMA_PINC_DISABLE;
+    sidechain_dma.Init.MemInc              = DMA_MINC_ENABLE;
+    sidechain_dma.Init.PeriphDataAlignment = DMA_PDATAALIGN_HALFWORD;
+    sidechain_dma.Init.MemDataAlignment    = DMA_MDATAALIGN_HALFWORD;
+    sidechain_dma.Init.Mode                = DMA_CIRCULAR;
+    sidechain_dma.Init.Priority            = DMA_PRIORITY_LOW;
+    sidechain_dma.Init.FIFOMode            = DMA_FIFOMODE_DISABLE;
+    if(HAL_DMA_Init(&sidechain_dma) != HAL_OK)
+        return false;
+
+    sidechain_adc.Instance                      = ADC3;
+    sidechain_adc.Init.ClockPrescaler           = ADC_CLOCK_ASYNC_DIV2;
+    sidechain_adc.Init.Resolution               = ADC_RESOLUTION_16B;
+    sidechain_adc.Init.ScanConvMode             = ADC_SCAN_DISABLE;
+    sidechain_adc.Init.EOCSelection             = ADC_EOC_SINGLE_CONV;
+    sidechain_adc.Init.LowPowerAutoWait         = DISABLE;
+    sidechain_adc.Init.ContinuousConvMode       = DISABLE;
+    sidechain_adc.Init.NbrOfConversion          = 1;
+    sidechain_adc.Init.DiscontinuousConvMode    = DISABLE;
+    sidechain_adc.Init.ExternalTrigConv         = ADC_EXTERNALTRIG_T15_TRGO;
+    sidechain_adc.Init.ExternalTrigConvEdge     = ADC_EXTERNALTRIGCONVEDGE_RISING;
+    sidechain_adc.Init.ConversionDataManagement = ADC_CONVERSIONDATA_DMA_CIRCULAR;
+    sidechain_adc.Init.Overrun                  = ADC_OVR_DATA_OVERWRITTEN;
+    sidechain_adc.Init.LeftBitShift             = ADC_LEFTBITSHIFT_NONE;
+    // Four conversions take about 11 us, which fits a 48 kHz period.
+    sidechain_adc.Init.OversamplingMode                   = ENABLE;
+    sidechain_adc.Init.Oversampling.Ratio                 = 4;
+    sidechain_adc.Init.Oversampling.RightBitShift         = ADC_RIGHTBITSHIFT_2;
+    sidechain_adc.Init.Oversampling.TriggeredMode         = ADC_TRIGGEREDMODE_SINGLE_TRIGGER;
+    sidechain_adc.Init.Oversampling.OversamplingStopReset = ADC_REGOVERSAMPLING_CONTINUED_MODE;
+    if(HAL_ADC_Init(&sidechain_adc) != HAL_OK)
+        return false;
+    __HAL_LINKDMA(&sidechain_adc, DMA_Handle, sidechain_dma);
+
+    ADC_ChannelConfTypeDef channel = {};
+    channel.Channel                = kSidechainAdc3Channel;
+    channel.Rank                   = ADC_REGULAR_RANK_1;
+    channel.SamplingTime           = ADC_SAMPLETIME_8CYCLES_5;
+    channel.SingleDiff             = ADC_SINGLE_ENDED;
+    channel.OffsetNumber           = ADC_OFFSET_NONE;
+    if(HAL_ADC_ConfigChannel(&sidechain_adc, &channel) != HAL_OK)
+        return false;
+
+    // No interrupts are enabled for this stream: the audio callback reads the
+    // DMA position itself.
+    if(HAL_ADC_Start_DMA(&sidechain_adc,
+                         reinterpret_cast<uint32_t*>(sidechain_ring),
+                         kSidechainRing)
+       != HAL_OK)
+        return false;
+
+    TIM15->CR1 = 0;
+    TIM15->PSC = 0;
+    SetSidechainRate();
+    TIM15->CR2 = TIM_CR2_MMS_1; // TRGO on update
+    TIM15->EGR = TIM_EGR_UG;
+    TIM15->CR1 = TIM_CR1_CEN;
+    return true;
+}
+
+void Kickflasher::StopSidechainAdc()
+{
+    if(!sidechain_running_)
+        return;
+    sidechain_running_ = false;
+    TIM15->CR1         = 0;
+    HAL_ADC_Stop_DMA(&sidechain_adc);
+}
+
+void Kickflasher::SetSidechainRate()
+{
+    // libDaisy runs APB2 at half the bus clock, and its timers at twice APB2.
+    float clock = static_cast<float>(HAL_RCC_GetPCLK2Freq()) * 2.f;
+    TIM15->ARR  = static_cast<uint32_t>(clock / AudioSampleRate() + 0.5f) - 1;
 }
 
 float Kickflasher::GetSidechain() const
@@ -145,6 +305,8 @@ void Kickflasher::SetAudioSampleRate(SaiHandle::Config::SampleRate samplerate)
 {
     seed.SetAudioSampleRate(samplerate);
     SetHidUpdateRates();
+    if(sidechain_running_)
+        SetSidechainRate();
 }
 
 float Kickflasher::AudioSampleRate()
@@ -160,11 +322,17 @@ float Kickflasher::AudioCallbackRate()
 void Kickflasher::StartAdc()
 {
     seed.adc.Start();
+    if(!sidechain_running_)
+    {
+        sidechain_primed_  = false;
+        sidechain_running_ = StartSidechainAdc();
+    }
 }
 
 void Kickflasher::StopAdc()
 {
     seed.adc.Stop();
+    StopSidechainAdc();
 }
 
 void Kickflasher::ProcessAnalogControls()
@@ -190,6 +358,52 @@ void Kickflasher::ProcessDigitalControls()
     button4.Debounce();
     footswitch1.Debounce();
     footswitch2.Debounce();
+    CheckUpdateShortcut();
+}
+
+void Kickflasher::CheckUpdateShortcut()
+{
+    if(!update_requested_)
+    {
+        if(footswitch1.TimeHeldMs() < kUpdateHoldMs
+           || footswitch2.TimeHeldMs() < kUpdateHoldMs)
+            return;
+        update_requested_at_ = System::GetNow();
+        update_requested_    = true;
+    }
+    // Controls may be read in the audio callback, where the display must not be
+    // touched. The main loop then takes over in DelayMs() or UpdateLeds(). If it
+    // does not, it may have hung: restart without the message.
+    ServiceUpdateRequest();
+    if(HasBootloader() && System::GetNow() - update_requested_at_ >= kUpdateWaitMs)
+        System::ResetToBootloader(System::BootloaderMode::DAISY_INFINITE_TIMEOUT);
+}
+
+void Kickflasher::ServiceUpdateRequest()
+{
+    if(update_requested_ && !InInterrupt())
+        EnterUpdateMode();
+}
+
+void Kickflasher::EnterUpdateMode()
+{
+    StopAudio();
+    rings.Clear();
+    rings.Show();
+
+    const Color565 bg = Rgb565(8, 10, 12);
+    const Color565 fg = Rgb565(230, 230, 220);
+    display.Fill(bg);
+    display.WriteString(12, 10, "UPDATE MODE", Font_11x18, Rgb565(232, 156, 48), bg);
+    display.WriteString(12, 40, "Send new firmware over USB.", Font_7x10, fg, bg);
+    display.WriteString(12, 56, "Unplug the power to cancel.", Font_7x10, fg, bg);
+    display.Update();
+
+    // Without the Daisy bootloader, use the one in the chip.
+    System::ResetToBootloader(HasBootloader()
+                                  ? System::BootloaderMode::DAISY_INFINITE_TIMEOUT
+                                  : System::BootloaderMode::STM);
+    while(1) {}
 }
 
 void Kickflasher::ClearLeds()
@@ -199,6 +413,7 @@ void Kickflasher::ClearLeds()
 
 void Kickflasher::UpdateLeds()
 {
+    ServiceUpdateRequest();
     rings.Show();
 }
 

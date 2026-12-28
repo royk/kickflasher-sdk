@@ -1,10 +1,21 @@
 /* Boot the Unicorn oracle and the interpreter, then compare the panel state. */
 
 #include "kf_emu.h"
+#include "kf_image.h"
 #include "kf_interp.h"
 
 #include <stdio.h>
 #include <string.h>
+
+static uint32_t fb_hash(const uint16_t *fb)
+{
+    uint32_t hash = 2166136261u;
+    for (int i = 0; fb && i < KF_FB_PIXELS; i++) {
+        hash ^= fb[i];
+        hash *= 16777619u;
+    }
+    return hash;
+}
 
 int main(int argc, char **argv)
 {
@@ -37,12 +48,10 @@ int main(int argc, char **argv)
 
     /* Slice length is not a shared clock: Unicorn drops half the remaining
      * instruction budget when a slice hits exception return. Compare the
-     * panel only after both machines are idle in HAL_Delay with a full frame. */
+     * panel only after both machines have drawn the whole Drive screen. */
     for (int i = 0; i < 400; i++) {
-        uint32_t opc = kf_pc(oracle);
-        uint32_t ipc = kfi_pc(interp);
-        int o_idle = opc >= 0x080082b8u && opc <= 0x080082e2u && kf_fb_nonzero(oracle) == KF_FB_PIXELS;
-        int i_idle = ipc >= 0x080082b8u && ipc <= 0x080082e2u && kfi_fb_nonzero(interp) == KF_FB_PIXELS;
+        int o_idle = fb_hash(kf_framebuffer(oracle)) == KF_DRIVE_HASH;
+        int i_idle = fb_hash(kfi_framebuffer(interp)) == KF_DRIVE_HASH;
         if (o_idle && i_idle)
             break;
         if (!o_idle && kf_run_slice(oracle, 80000) != 0) {
@@ -79,7 +88,7 @@ int main(int argc, char **argv)
              kf_fb_nonzero(oracle) == KF_FB_PIXELS &&
              kfi_fb_nonzero(interp) == KF_FB_PIXELS &&
              kf_effect_index(oracle) == kfi_effect_index(interp) &&
-             kf_spi1_bytes(oracle) > 200000 && kfi_spi1_bytes(interp) > 200000 &&
+             kf_spi1_bytes(oracle) > 153600 && kfi_spi1_bytes(interp) > 153600 &&
              fb_diff == 0;
     kf_destroy(oracle);
     kfi_destroy(interp);

@@ -22,7 +22,7 @@ def boot_python(elf_path: Path) -> dict:
         machine.run_slice(80000)
         if (
             machine.audio_callbacks >= 8
-            and machine.spi_bytes[0x40013000] > 200000
+            and machine.spi_bytes[0x40013000] > 153600
             and machine.framebuffer_stats()["nonzero"] > 1000
         ):
             break
