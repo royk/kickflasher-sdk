@@ -224,6 +224,7 @@ static const KfcTemplate kfc_templates[] = {
     {"vcvt f64 from f32", "1110111010110111xxxx101011x0xxxx", 0, 0},
     {"vmov imm", "111011101x11xxxxxxxx10100000xxxx", 0, 0},
     {"vmov core", "11101110000xxxxxtttt1010x0010000", 0, 0},
+    {"mrs ipsr", "11110011111011111000dddd00000101", 0, 0},
     {"vmrs", "1110111011110001tttt101000010000", 0, 0},
     {"vmrs flags", "11101110111100011111101000010000", 0, 0},
     {"vldr/vstr", "11101101xx0xnnnnxxxx1010xxxxxxxx", KFC_MEM, 0},

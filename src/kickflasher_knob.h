@@ -36,7 +36,9 @@ class Knob
     float Delta() const { return delta_; }
 
     /** 0..1, moved by the knob and held at the ends. Starts in the middle. */
-    float Value() const { return value_; }
+    float Value() const { return emulated_.value; }
+    /** If the knob works on several values, set the current one after every change, and
+        controllers in the browser emulator will know where it is. */
     void  SetValue(float value);
 
     bool  Pressed() const { return press_.Pressed(); }
@@ -48,6 +50,16 @@ class Knob
 
     /** The board class calls this with every reading of the switch. */
     void DebouncePress(bool down);
+
+    /** For the browser emulator. With a controller whose knobs have ends, such as a
+        Hothouse, it moves the value itself instead of turning the encoder. */
+    struct Emulated
+    {
+        float value; // Value()
+        float total; // all movement so far. Only the emulator writes it
+        float taken; // how much of it Process() has used
+    };
+    volatile Emulated* GetEmulated() { return &emulated_; }
 
   private:
     daisy::GPIO a_, b_;
@@ -61,7 +73,7 @@ class Knob
     uint32_t          processed_at_ = 0;
     float             pending_ = 0.f;
     float             delta_   = 0.f;
-    float             value_   = 0.5f;
+    volatile Emulated emulated_ = {0.5f, 0.f, 0.f};
 
     PanelSwitch press_;
     bool        held_      = false; // from the first contact until the last

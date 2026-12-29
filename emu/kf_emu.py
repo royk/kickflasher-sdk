@@ -172,7 +172,7 @@ IRQ_DMA1_STREAM1 = 16 + 12
 TFT_W = 320
 TFT_H = 240
 FB_ADDR = 0xC0000000
-EFFECT_INDEX_ADDR = 0x24004cf4
+EFFECT_INDEX_ADDR = 0x24004d0c
 
 # Vector table of each kind of image: internal flash, BOOT_SRAM, BOOT_QSPI.
 # The Daisy bootloader starts the last two and leaves its version in backup SRAM.

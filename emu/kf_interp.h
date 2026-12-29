@@ -15,10 +15,11 @@ void kfi_vfp_regs(KfInterp *m, uint64_t d[16], uint32_t *fpscr);
 int kfi_mem_read(KfInterp *m, uint32_t addr, void *dst, int size);
 int kfi_boot(KfInterp *m);
 void kfi_turn_knob(KfInterp *m, int index, int counts); /* 96 are one turn, clockwise > 0 */
-/* Moves a knob that has ends, 0..1, on stock firmware. It and the value reach the ends
- * together, wherever they start. Returns 0 on other firmware. */
+/* Moves a knob that has ends, 0..1. It and the value reach the ends
+ * together, wherever they start. Returns 0 on
+ * firmware built with an SDK that has no Knob::Emulated. */
 int kfi_move_pot(KfInterp *m, int index, float from, float to);
-float kfi_knob_value(KfInterp *m, int index); /* on the screen, or -1 on other firmware */
+float kfi_knob_value(KfInterp *m, int index); /* on the screen, or -1 likewise */
 void kfi_press_knob(KfInterp *m, int index, int pressed);
 void kfi_set_button(KfInterp *m, int index, int pressed);
 void kfi_set_footswitch(KfInterp *m, int index, int pressed);

@@ -236,7 +236,7 @@ static void AudioCallback(AudioHandle::InputBuffer in, AudioHandle::OutputBuffer
 
 The knobs are rotary encoders without end stops. `hw.knob1.Value()` is a value from 0 to 1
 that the knob moves, and `SetValue()` sets where it starts. If one knob works on several
-values, add `hw.knob1.Delta()` to the current one instead. A knob is a button, too:
+values, add `hw.knob1.Delta()` to the current one instead, and give the result to `SetValue()`. A knob is a button, too:
 `Clicked()` is true once when it is let go without having been turned, and `Pressed()`,
 `RisingEdge()`, `FallingEdge()` and `TimeHeldMs()` work as on the buttons. The board class reads the knobs
 in `HAL_SYSTICK_Callback()`, so firmware cannot define that function itself.

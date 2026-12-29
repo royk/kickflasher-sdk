@@ -92,7 +92,13 @@ void Knob::Process()
     const bool nearly_done = pending_ < 0.0005f && pending_ > -0.0005f;
     delta_ = nearly_done ? pending_ : pending_ * elapsed / (elapsed + kGlideMs);
     pending_ -= delta_;
-    value_ = Clamp01(value_ + delta_);
+
+    const float left_over = emulated_.total - emulated_.taken;
+    const float step
+        = left_over < 0.0005f && left_over > -0.0005f ? left_over : left_over * 0.1f;
+    emulated_.taken = emulated_.taken + step;
+    delta_ += step;
+    emulated_.value = Clamp01(emulated_.value + delta_);
 }
 
 void Knob::DebouncePress(bool down)
@@ -109,7 +115,7 @@ void Knob::DebouncePress(bool down)
 
 void Knob::SetValue(float value)
 {
-    value_ = Clamp01(value);
+    emulated_.value = Clamp01(value);
 }
 
 } // namespace kickflasher

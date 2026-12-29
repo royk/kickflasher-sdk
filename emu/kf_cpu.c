@@ -833,13 +833,15 @@ static int exec_branch_misc(KfCpu *cpu, uint32_t insn, uint32_t pc)
         cpu->r[15] = pc + 4u + (uint32_t)imm;
         return 0;
     }
-    if ((insn & 0xFFFFFFE0u) == 0xF3EF8000u) { /* MRS */
+    if ((insn & 0xFFFFF000u) == 0xF3EF8000u) { /* MRS */
         int rd = (int)((insn >> 8) & 0xF);
         int sysm = (int)(insn & 0xFFu);
         uint32_t value = 0;
         if (sysm == 0)
             value = cpu->xpsr;
         else if (sysm == 1)
+            value = cpu->xpsr & 0xF80001FFu;
+        else if (sysm == 5) /* IPSR */
             value = cpu->xpsr & 0x1FFu;
         else if (sysm == 2)
             value = cpu->xpsr & 0xF8000000u;

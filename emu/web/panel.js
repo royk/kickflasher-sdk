@@ -1,10 +1,10 @@
-import { connectHothouse } from "./kf_hothouse.js?v=boot31";
-import { openMidiClock } from "./kf_midi_clock.js?v=boot31";
+import { connectHothouse } from "./kf_hothouse.js?v=boot35";
+import { openMidiClock } from "./kf_midi_clock.js?v=boot35";
 
 const screen = document.getElementById("screen");
 const ctx = screen.getContext("2d");
 const statusEl = document.getElementById("status");
-const worker = new Worker(new URL("./kf_worker.js?v=boot31", import.meta.url), { type: "module" });
+const worker = new Worker(new URL("./kf_worker.js?v=boot35", import.meta.url), { type: "module" });
 
 const KNOB_COUNTS_PER_TURN = 96; // the knobs are endless
 const defaultLabels = {
@@ -63,8 +63,34 @@ function cloneLabels(src) {
   };
 }
 
+// All labels as one line: "Name | K1, K2, K3, K4 | B1, B2, B3, B4 | FS1, FS2". What is
+// left out gets its default.
+function labelsToText(from) {
+  return [[from.firmware], from.knobs, from.buttons, from.feet]
+    .map((names) => (names.some(Boolean) ? names.join(", ") : "")).join(" | ");
+}
+
+function labelsFromText(text) {
+  if (!text.includes("|") || text.trim().includes("\n")) return null;
+  const [firmware, ...groups] = text.split("|").map((part) => part.trim());
+  const [knobNames, buttonNames, footNames] = [4, 4, 2].map((count, i) => {
+    const names = (groups[i] || "").split(",").map((name) => name.trim().slice(0, 16));
+    return Array.from({ length: count }, (_, n) => names[n] || "");
+  });
+  return { firmware: firmware.slice(0, 40), knobs: knobNames, buttons: buttonNames, feet: footNames };
+}
+
+function applyLabelText(text) {
+  const next = labelsFromText(text);
+  if (!next) return false;
+  applyLabels(next);
+  setStatus("Labels applied");
+  return true;
+}
+
 function applyLabels(next) {
   labels = cloneLabels(next);
+  document.getElementById("label-all").value = labelsToText(labels);
   document.getElementById("fw-name").textContent = labels.firmware;
   document.getElementById("label-fw").value = labels.firmware;
   labels.knobs.forEach((name, index) => {
@@ -291,7 +317,7 @@ function paintRing(el, rgb) {
   const [r, g, b] = rgb;
   const lit = r + g + b > 12;
   if (!lit) {
-    el.style.boxShadow = "";
+    el.style.boxShadow = "0 0 0 4px #1b1e23"; // off, unlike the colors from before the firmware runs
     return;
   }
   el.style.boxShadow = `0 0 0 4px rgb(${r},${g},${b}), 0 0 18px rgba(${r},${g},${b},0.7)`;
@@ -348,7 +374,7 @@ const el = (id) => document.getElementById(id);
 async function ensureAudio() {
   if (!audioCtx) {
     audioCtx = new AudioContext({ sampleRate: 48000, latencyHint: 0 });
-    await audioCtx.audioWorklet.addModule("./kf_audio_worklet.js?v=boot31");
+    await audioCtx.audioWorklet.addModule("./kf_audio_worklet.js?v=boot35");
     audioNode = new AudioWorkletNode(audioCtx, "kf-audio", {
       numberOfInputs: 2,
       outputChannelCount: [2],
@@ -814,31 +840,33 @@ document.getElementById("wav-file-in3").addEventListener("change", async (event)
 async function handleDrop(file) {
   const bytes = new Uint8Array(await file.arrayBuffer());
   const stem = file.name.replace(/\.(bin|elf)$/i, "");
-  applyLabels({
-    firmware: stem || defaultLabels.firmware,
-    knobs: defaultLabels.knobs,
-    buttons: defaultLabels.buttons,
-    feet: defaultLabels.feet,
-  });
+  // A new build of the same firmware keeps its labels.
+  if (loadedKind !== "drop" || loadedName !== file.name) {
+    applyLabels({ ...defaultLabels, firmware: stem || defaultLabels.firmware });
+  }
   await loadBytes(bytes, file.name, "drop", file.name);
-  document.getElementById("label-fw").focus();
+  document.getElementById("label-all").focus({ preventScroll: true });
+  document.getElementById("label-all").select();
   setStatus("Dropped " + file.name + ". Set labels, then copy a share link.");
 }
 
-const drop = document.getElementById("drop");
-drop.addEventListener("dragover", (event) => event.preventDefault());
-drop.addEventListener("drop", async (event) => {
-  event.preventDefault();
-  const file = event.dataTransfer.files[0];
-  if (!file) return;
-  await handleDrop(file);
+for (const id of ["drop", "pedal"]) {
+  const target = document.getElementById(id);
+  target.addEventListener("dragover", (event) => event.preventDefault());
+  target.addEventListener("drop", async (event) => {
+    event.preventDefault();
+    const file = event.dataTransfer.files[0];
+    if (file) await handleDrop(file);
+    else applyLabelText(event.dataTransfer.getData("text/plain"));
+  });
+}
+
+// Labels can be pasted anywhere on the page, so the pedal stays in view.
+document.addEventListener("paste", (event) => {
+  if (applyLabelText(event.clipboardData.getData("text/plain"))) event.preventDefault();
 });
-document.getElementById("pedal").addEventListener("dragover", (event) => event.preventDefault());
-document.getElementById("pedal").addEventListener("drop", async (event) => {
-  event.preventDefault();
-  const file = event.dataTransfer.files[0];
-  if (!file) return;
-  await handleDrop(file);
+document.getElementById("label-all").addEventListener("change", (event) => {
+  if (!applyLabelText(event.target.value)) setStatus("Write the labels as: name | knobs | buttons | footswitches");
 });
 
 document.getElementById("apply-labels").addEventListener("click", () => {

@@ -446,6 +446,13 @@ void Kickflasher::InitFootswitches()
     footswitches[FOOTSWITCH_2] = &footswitch2;
 }
 
+// The browser emulator finds the knobs of any firmware by this name.
+static volatile struct
+{
+    char                     name[8];
+    volatile Knob::Emulated* knob[Kickflasher::KNOB_LAST];
+} emulator_knobs;
+
 void Kickflasher::InitKnobs()
 {
     AdcChannelConfig adc_init;
@@ -463,6 +470,12 @@ void Kickflasher::InitKnobs()
     knobs[KNOB_3] = &knob3;
     knobs[KNOB_4] = &knob4;
     polled_board  = this;
+
+    for(int i = 0; i < KNOB_LAST; i++)
+        emulator_knobs.knob[i] = knobs[i]->GetEmulated();
+    static const char name[] = "KFKNOBS2";
+    for(int i = 0; i < 8; i++)
+        emulator_knobs.name[i] = name[i];
 }
 
 void Kickflasher::InitDisplay()

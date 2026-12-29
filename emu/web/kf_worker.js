@@ -1,6 +1,6 @@
 /* Runs the Kickflasher WASM core off the page thread. */
 
-import createKfModule from "./kf_emu.js?v=boot31";
+import createKfModule from "./kf_emu.js?v=boot35";
 
 const FRAMES = 48;
 const BLOCK = FRAMES * 2;
@@ -265,7 +265,7 @@ async function boot(bytes) {
   midiQueue = [];
   if (!Module) {
     Module = await createKfModule({
-      locateFile: (path) => new URL(path + "?v=boot31", import.meta.url).href,
+      locateFile: (path) => new URL(path + "?v=boot35", import.meta.url).href,
     });
   }
   if (machine) {
@@ -298,7 +298,14 @@ async function boot(bytes) {
 
 function fail() {
   running = false;
-  self.postMessage({ type: "error", text: stopReason() });
+  // Update mode stops the audio, draws its screen and restarts into the bootloader.
+  const reason = stopReason();
+  for (let i = 0; i < 50 && !Module._kf_update_mode?.(machine); i++) {
+    if (Module._kf_run_idle(machine, 20000) !== 0) break;
+  }
+  postFrame();
+  const updating = Module._kf_update_mode?.(machine);
+  self.postMessage({ type: "error", text: updating ? "Update mode. Drop new firmware on the pedal." : reason });
   return false;
 }
 

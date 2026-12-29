@@ -2,6 +2,7 @@
  * Names match the Unicorn panel core so emu/web can load either module.
  */
 
+#include "kf_image.h"
 #include "kf_interp.h"
 
 #include <stdint.h>
@@ -13,6 +14,13 @@ int kf_load(KfInterp *m, const uint8_t *data, int len)
     return kfi_load(m, data, (size_t)len);
 }
 void kf_turn_knob(KfInterp *m, int index, int counts) { kfi_turn_knob(m, index, counts); }
+/* Whether the firmware has restarted into the bootloader, to wait for new firmware. */
+int kf_update_mode(KfInterp *m)
+{
+    uint32_t status = 0;
+    kfi_mem_read(m, KF_BOOT_STATUS_ADDR, &status, sizeof(status));
+    return status == KF_BOOT_WAIT;
+}
 int kf_move_pot(KfInterp *m, int index, float from, float to) { return kfi_move_pot(m, index, from, to); }
 void kf_press_knob(KfInterp *m, int index, int pressed) { kfi_press_knob(m, index, pressed); }
 void kf_set_button(KfInterp *m, int index, int pressed) { kfi_set_button(m, index, pressed); }

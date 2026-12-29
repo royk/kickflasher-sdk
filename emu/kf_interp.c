@@ -1152,7 +1152,7 @@ void kfi_turn_knob(KfInterp *m, int index, int counts)
         m->knobs[index].left += counts;
 }
 
-/* The stock firmware's EmulatorKnobs in main.cpp, or 0. It is there once main() runs. */
+/* emulator_knobs in the SDK's kickflasher.cpp, or 0. It is there once hw.Init() has run. */
 static uint32_t find_emulator_knobs(KfInterp *m)
 {
     static const struct { uint32_t base, size; } places[] = {{0x20000000u, 0x20000u}, {0x24000000u, 0x80000u}};
@@ -1160,10 +1160,10 @@ static uint32_t find_emulator_knobs(KfInterp *m)
         return m->emulator_knobs;
     for (int p = 0; p < 2; p++) {
         const uint8_t *ram = ram_ptr(m, places[p].base, places[p].size);
-        for (uint32_t i = 0; ram && i + 56 <= places[p].size; i += 4) {
+        for (uint32_t i = 0; ram && i + 24 <= places[p].size; i += 4) {
             uint32_t at = places[p].base + i;
             /* The name also appears in the code. */
-            if (memcmp(ram + i, "KFKNOBS1", 8) == 0 && (at < m->image.base || at >= m->image.base + m->image.size))
+            if (memcmp(ram + i, "KFKNOBS2", 8) == 0 && (at < m->image.base || at >= m->image.base + m->image.size))
                 return m->emulator_knobs = at;
         }
     }
@@ -1178,20 +1178,26 @@ static float mem_float(KfInterp *m, uint32_t addr)
     return value;
 }
 
-float kfi_knob_value(KfInterp *m, int index)
+/* The address of its Knob::Emulated, or 0. */
+static uint32_t emulated_knob(KfInterp *m, int index)
 {
     uint32_t at = find_emulator_knobs(m);
-    return at && index >= 0 && index < KF_KNOBS ? mem_float(m, at + 8 + (uint32_t)index * 4) : -1.f;
+    return at && index >= 0 && index < KF_KNOBS ? mem_read32(m, at + 8 + (uint32_t)index * 4) : 0;
+}
+
+float kfi_knob_value(KfInterp *m, int index)
+{
+    uint32_t at = emulated_knob(m, index);
+    return at ? mem_float(m, at) : -1.f;
 }
 
 int kfi_move_pot(KfInterp *m, int index, float from, float to)
 {
-    uint32_t at = find_emulator_knobs(m);
-    if (!at || index < 0 || index >= KF_KNOBS)
+    uint32_t at = emulated_knob(m, index);
+    if (!at)
         return 0;
-    at += 8 + (uint32_t)index * 4;
-    float total = mem_float(m, at + 16);
-    float value = mem_float(m, at) + total - mem_float(m, at + 32);
+    float total = mem_float(m, at + 4);
+    float value = mem_float(m, at) + total - mem_float(m, at + 8);
     value = value < 0.f ? 0.f : value > 1.f ? 1.f : value;
     if (to > from)
         total += to >= 1.f ? 1.01f - value : (1.f - value) * (to - from) / (1.f - from);
@@ -1199,7 +1205,7 @@ int kfi_move_pot(KfInterp *m, int index, float from, float to)
         total -= to <= 0.f ? value + 0.01f : value * (from - to) / from;
     uint32_t bits;
     memcpy(&bits, &total, 4);
-    mem_write32(m, at + 16, bits);
+    mem_write32(m, at + 4, bits);
     return 1;
 }
 

@@ -127,7 +127,16 @@ feeds those samples into the firmware. Custom firmware reads them with
 `hw.GetSidechain(i)` in the audio callback. Jacks at the top of the pedal
 light only while that input is receiving audio. Stock firmware still reads
 IN 1 and IN 2. After a drop, set firmware, knob, button, and footswitch labels,
-then copy a share link. The link stores those labels, and the dropped firmware bytes
+then copy a share link. To set all labels at once, paste one line anywhere on the page, or drop
+it on the pedal as text:
+
+```
+Phase Trains | Drift, Length, Repeats, Level | Voices, Step, Wide, Sync | Loop, Bypass
+```
+
+Labels that are left out get their defaults. A new build of the same file keeps its labels.
+
+The share link stores the labels, and the dropped firmware bytes
 when the image is not stock, so the `.bin` / `.elf` format stays unchanged.
 On stock firmware, Button 2 switches Drive to Tremolo, and moving a knob
 updates the parameter on the screen.
@@ -191,9 +200,10 @@ through the page.
 3. Connect it over the Daisy's USB port and click **Connect Hothouse**, in Chrome.
 
 Knobs 1-4 and both footswitches do what they do on the pedal, but these knobs have ends.
-On stock firmware, a value always moves the way its knob does and never jumps. After a
+A value always moves the way its knob does and never jumps. After a
 change of screen, the value moves faster or slower than the knob, so that both reach the
-end together. If a knob is already at its end, turn it back first. For a click, use the
+end together. Firmware built with an older SDK only gets turns, with fast ones taking
+bigger steps. If a knob is already at its end, turn it back first. For a click, use the
 knob on the page. The footswitches and the two LEDs follow the
 rings. The buttons stay on the page. To flash it again, hold the left footswitch while
 connecting power.

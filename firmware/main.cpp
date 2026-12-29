@@ -144,17 +144,6 @@ static_assert(static_cast<int>(fx::Reverb::kParamCount) == static_cast<int>(kPar
 
 static float defaults[EFFECT_LAST][kParamsPerEffect]; // the values above, for clicking a knob
 
-// For the emulator, which finds this by its name: knobs with ends, as on a Hothouse,
-// cannot work as endless ones without knowing the values.
-struct EmulatorKnobs
-{
-    char  name[8] = {'K', 'F', 'K', 'N', 'O', 'B', 'S', '1'};
-    float value[Kickflasher::KNOB_LAST]; // on the screen
-    float total[Kickflasher::KNOB_LAST]; // all movement so far. Only the emulator writes it
-    float taken[Kickflasher::KNOB_LAST]; // how much of it the values have
-};
-static volatile EmulatorKnobs emulator_knobs;
-
 static int  effect_index = 0; // the screen: an effect, or SCREEN_OPTIONS
 static int  screen_index = 0;
 static int  focus_effect = EFFECT_DRIVE; // the last effect on the screen. The footswitches work it
@@ -426,10 +415,7 @@ static void HandleControls()
         // The parameter that a click sends back to its default, in some 50 ms: a jump would click.
         static Param* returning[Kickflasher::KNOB_LAST] = {};
         static float  home[Kickflasher::KNOB_LAST]      = {};
-        const float   left_over = emulator_knobs.total[i] - emulator_knobs.taken[i];
-        const float   from_emulator = fabsf(left_over) < 0.0005f ? left_over : left_over * 0.1f;
-        const float   turned        = hw.knobs[i]->Delta() + from_emulator;
-        emulator_knobs.taken[i]     = emulator_knobs.taken[i] + from_emulator;
+        const float   turned = hw.knobs[i]->Delta();
         if(effect_index != SCREEN_OPTIONS && (turned != 0.f || hw.knobs[i]->Clicked()))
         {
             Param& slot = ScreenParam(i);
@@ -453,7 +439,7 @@ static void HandleControls()
                 returning[i] = nullptr;
         }
         if(effect_index != SCREEN_OPTIONS)
-            emulator_knobs.value[i] = ScreenParam(i).value;
+            hw.knobs[i]->SetValue(ScreenParam(i).value); // for a controller in the emulator
     }
 
     PublishParams();
