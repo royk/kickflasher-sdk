@@ -3,7 +3,8 @@
  * --insn-check [cases per instruction form] [seed] compares the JIT with the
  * interpreter on random instructions instead. --freeze-check image plays the
  * stock Freeze effect, which takes too long on the native emulator, and
- * --sync-check image makes it follow a MIDI clock.
+ * --sync-check image makes it follow a MIDI clock. --effects-check image plays
+ * the Delay and Reverb, individually and in series.
  */
 
 #include "kf_cpu.h"
@@ -180,7 +181,8 @@ static int freeze_check(const char *image)
         printf("FAIL freeze: boot failed\n");
         return 1;
     }
-    tap(m, kfi_set_button, 0); /* back from Drive to the last effect */
+    tap(m, kfi_set_button, 0); /* back from Drive to the options */
+    tap(m, kfi_set_button, 0); /* and to the last effect */
     int effect = kfi_effect_index(m);
     tap(m, kfi_set_button, 3);
     kfi_set_knob(m, 0, 1.f);
@@ -202,9 +204,74 @@ static int freeze_check(const char *image)
     int pressed = played_ms;
     int next = freeze_starts(m);
     int waited = next - pressed;
-    int ok = line > 0 && abs(waited - 1700) < 5 && effect == 3 && played > 0.1 && fabs(frozen / played - 1.0) < 0.05 && after < 0.001;
+    int ok = line > 0 && abs(waited - 1700) < 5 && effect == 5 && played > 0.1 && fabs(frozen / played - 1.0) < 0.05 && after < 0.001;
     printf("%s freeze effect=%d played=%.4f frozen=%.4f after=%.4f waited=%d/1700 sec=%.3f\n", ok ? "PASS" : "FAIL",
            effect, played, frozen, after, waited, (double)(clock() - started) / CLOCKS_PER_SEC);
+    kfi_destroy(m);
+    return ok ? 0 : 1;
+}
+
+static int go_to(KfInterp *m, int screen)
+{
+    for (int i = 0; i < 7 && kfi_effect_index(m) != screen; i++)
+        tap(m, kfi_set_button, 1);
+    return kfi_effect_index(m) == screen;
+}
+
+/* Play a short tone and stop. Returns what is left 0.2 s later. */
+static double tail(KfInterp *m)
+{
+    play(m, 0.f, 4000);
+    play(m, 0.2f, 100);
+    play(m, 0.f, 200);
+    return play(m, 0.f, 300);
+}
+
+/* Stock firmware: 0 Drive, 2 Ducker, 3 Delay, 4 Reverb, 6 Options. Drive is on from
+ * the start. Neither it nor the Ducker makes a sound of its own. */
+static int effects_check(const char *image)
+{
+    clock_t started = clock();
+    KfInterp *m = kfi_create();
+    if (!m || kfi_load_file(m, image) != 0 || kfi_boot(m) != 0) {
+        printf("FAIL effects: boot failed\n");
+        return 1;
+    }
+    int moved = go_to(m, 3);
+    double delay = tail(m);
+    moved &= go_to(m, 4);
+    double reverb = tail(m);
+    play(m, 0.2f, 300);
+    moved &= go_to(m, 0); /* leaving an effect ends it */
+    play(m, 0.f, 50);
+    double left = play(m, 0.f, 500);
+
+    moved &= go_to(m, 6);
+    tap(m, kfi_set_button, 3); /* series */
+    moved &= go_to(m, 0);
+    double off = tail(m);
+    moved &= go_to(m, 3);
+    tap(m, kfi_set_footswitch, 0);
+    moved &= go_to(m, 0);
+    double kept = tail(m);
+    moved &= go_to(m, 3);
+    tap(m, kfi_set_footswitch, 0);
+    moved &= go_to(m, 0);
+    double undone = tail(m);
+    moved &= go_to(m, 4);
+    tap(m, kfi_set_footswitch, 0);
+    moved &= go_to(m, 6);
+    double series = tail(m);
+    tap(m, kfi_set_button, 2); /* individual */
+    moved &= go_to(m, 0);
+    double single = tail(m);
+
+    int ok = moved && delay > 0.02 && reverb > 0.005 && left < 0.0001 && off < 0.0001 && kept > 0.02 &&
+             undone < 0.0001 && series > 0.005 && single < 0.0001;
+    printf("%s effects moved=%d delay=%.4f reverb=%.4f left=%.4f | series off=%.4f delay=%.4f undone=%.4f "
+           "reverb=%.4f | individual=%.4f sec=%.3f\n",
+           ok ? "PASS" : "FAIL", moved, delay, reverb, left, off, kept, undone, series, single,
+           (double)(clock() - started) / CLOCKS_PER_SEC);
     kfi_destroy(m);
     return ok ? 0 : 1;
 }
@@ -243,6 +310,7 @@ static int sync_check(const char *image)
         printf("FAIL midi-sync: boot failed\n");
         return 1;
     }
+    tap(m, kfi_set_button, 0);
     tap(m, kfi_set_button, 0);
     tap(m, kfi_set_button, 3);
     kfi_set_knob(m, 0, 1.f);
@@ -287,6 +355,8 @@ int main(int argc, char **argv)
         return freeze_check(argc > 2 ? argv[2] : image);
     if (argc > 1 && strcmp(argv[1], "--sync-check") == 0)
         return sync_check(argc > 2 ? argv[2] : image);
+    if (argc > 1 && strcmp(argv[1], "--effects-check") == 0)
+        return effects_check(argc > 2 ? argv[2] : image);
     if (argc > 1)
         image = argv[1];
     KfInterp *m = kfi_create();

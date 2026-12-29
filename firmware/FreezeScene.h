@@ -16,7 +16,6 @@ struct FreezePanel {
     PanelState knobs;
     const char* names[4] = {};
     char text[4][10] = {};
-    const char* source = "";  // the effect in front
     bool dryIn = false;
     bool tapping = false;
     bool synced = false;   // tempo from MIDI

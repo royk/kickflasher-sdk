@@ -17,7 +17,7 @@ typedef struct {
 } KfImage;
 
 /* Settled Drive screen of the stock firmware. */
-#define KF_DRIVE_HASH 0x502c4a4fu
+#define KF_DRIVE_HASH 0xa91cf62bu
 
 /* The bootloader leaves its version in backup SRAM. Without it libDaisy
  * assumes an old one that has already set up the clocks and the SDRAM. */
@@ -75,11 +75,11 @@ static inline int kf_image_probe(const uint8_t *data, size_t len, KfImage *out)
     uint32_t reset = kf_image_u32(data + (elf ? 24 : 4));
     /* effect_index fallbacks for a .bin, which carries no symbols. */
     if (reset >= 0x08000000u && reset < 0x08020000u)
-        *out = (KfImage){0x08000000u, 128u * 1024u, 0x240049d8u};
+        *out = (KfImage){0x08000000u, 128u * 1024u, 0x24004cf0u};
     else if (reset >= 0x24000000u && reset < 0x24078000u)
-        *out = (KfImage){0x24000000u, 480u * 1024u, 0x200049d8u};
+        *out = (KfImage){0x24000000u, 480u * 1024u, 0x20004cf0u};
     else if (reset >= 0x90040000u && reset < 0x90800000u)
-        *out = (KfImage){0x90040000u, 7936u * 1024u, 0x240049d8u};
+        *out = (KfImage){0x90040000u, 7936u * 1024u, 0x24004cf0u};
     else
         return -1;
     if (!elf)

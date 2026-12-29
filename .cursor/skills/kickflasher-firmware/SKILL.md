@@ -36,7 +36,7 @@ Treat the SDK root as `KICKFLASHER_SDK_DIR`.
 | `src/kickflasher_tft.h` | 320x240 RGB565 TFT helpers |
 | `src/kickflasher_rings.h` | The light at each footswitch, one RGB color per side |
 | `sdk.mk` | Adds the three `src/*.cpp` files and include paths |
-| `firmware/` | Stock Drive, Tremolo, Ducker, and Freeze image |
+| `firmware/` | Stock Drive, Tremolo, Ducker, Delay, Reverb, and Freeze image |
 | `examples/Blink` | Rings |
 | `examples/Controls` | Knobs, buttons, footswitches, TFT, rings |
 | `examples/Passthrough` | Stereo audio, knob 1 as level, TFT |

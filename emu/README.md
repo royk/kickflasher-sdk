@@ -59,8 +59,9 @@ node emu/web/kf_jit.js --insn-check 1500 7
 New instruction support needs a line in `kf_insn_cases.h`.
 
 The script then rebuilds the native core, boots stock firmware, and checks the
-settled Drive screen hash `502c4a4f`, a 220 Hz tone, Next FX to Tremolo, a
-knob sweep, the Ducker with a key on IN 3, a one-bar freeze, and the update shortcut. It does the
+settled Drive screen hash `a91cf62b`, a 220 Hz tone, Next FX to Tremolo, a
+knob sweep, the Ducker with a key on IN 3, a one-bar freeze, the Delay
+and Reverb individually and in series, and the update shortcut. It does the
 same with the `.bin`, and boots the Wasm JIT runner when Node is present.
 
 Each Wasm build script stores a fingerprint of its sources in `emu/web/`. When
@@ -98,7 +99,11 @@ when each host audio block waited for the next firmware callback, and about
 
 ## Browser core
 
-The panel at `emu/web/` loads `kf_emu.js`. Build that module from the
+From the SDK root, `make run` builds the stock firmware and the emulator if they are
+out of date, serves the page, and opens it. Ctrl-C stops it. For another port, use
+`make run PORT=8778`. After changing the firmware, build it and reload the page.
+
+By hand: the panel at `emu/web/` loads `kf_emu.js`. Build that module from the
 Thumb interpreter and the Wasm block JIT:
 
 ```
@@ -133,7 +138,7 @@ emu/wasm/build_jit.sh
 node emu/web/kf_jit.js firmware/build/Kickflasher.elf
 ```
 
-On this machine that run kept framebuffer hash `502c4a4f`, `audio=1029`,
+On this machine that run kept framebuffer hash `a91cf62b`, `audio=1029`,
 `fb=76800`, `effect=0`, and `spi1=307283`. Boot took about 1.1 s and one
 UI frame about 31 ms. The Wasm interpreter took about 7.4 s to boot and
 258 ms for the same frame.

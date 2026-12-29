@@ -6,7 +6,7 @@ DAISYSP_DIR  := DaisySP
 EXAMPLES := $(wildcard examples/*/Makefile)
 EXAMPLE_DIRS := $(patsubst %/Makefile,%,$(EXAMPLES))
 
-.PHONY: all libs examples firmware clean $(EXAMPLE_DIRS)
+.PHONY: all libs examples firmware run clean $(EXAMPLE_DIRS)
 
 all: libs examples firmware
 
@@ -18,6 +18,11 @@ examples: libs $(EXAMPLE_DIRS)
 
 firmware: libs
 	$(MAKE) -C firmware
+
+# Build the stock firmware and open it in the browser emulator.
+PORT ?= 8777
+run:
+	@emu/run.sh --port $(PORT)
 
 $(EXAMPLE_DIRS):
 	$(MAKE) -C $@

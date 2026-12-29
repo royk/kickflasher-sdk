@@ -51,11 +51,14 @@ bin_pid=$!
 
 freeze_pid=
 sync_pid=
+effects_pid=
 if [ -z "$WASM_FLAG" ]; then
     node emu/web/kf_jit.js --freeze-check firmware/build/Kickflasher.elf &
     freeze_pid=$!
     node emu/web/kf_jit.js --sync-check firmware/build/Kickflasher.elf &
     sync_pid=$!
+    node emu/web/kf_jit.js --effects-check firmware/build/Kickflasher.elf &
+    effects_pid=$!
 fi
 
 # Fail the suite if the native emulator hangs.
@@ -86,6 +89,7 @@ rm -f "$bin_out"
 if [ -n "$freeze_pid" ]; then
     wait "$freeze_pid"
     wait "$sync_pid"
+    wait "$effects_pid"
 fi
 
 if [ -z "$WASM_FLAG" ]; then
@@ -107,11 +111,11 @@ open(out_path, "w").write(proc.stdout + proc.stderr)
 sys.exit(proc.returncode)
 PY
     then
-        if grep -q 'hash=502c4a4f' "$wasm_out" && grep -q 'fb=76800' "$wasm_out"; then
-            hash_line=$(grep 'hash=502c4a4f' "$wasm_out" | tail -n 1)
+        if grep -q 'hash=a91cf62b' "$wasm_out" && grep -q 'fb=76800' "$wasm_out"; then
+            hash_line=$(grep 'hash=a91cf62b' "$wasm_out" | tail -n 1)
             echo "PASS wasm $hash_line"
         else
-            echo "FAIL wasm: settled Drive hash was not 502c4a4f"
+            echo "FAIL wasm: settled Drive hash was not a91cf62b"
             cat "$wasm_out"
             rm -f "$wasm_out"
             exit 1

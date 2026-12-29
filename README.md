@@ -24,7 +24,7 @@ schematic freezes the wiring. Details live in [docs/pinout.md](docs/pinout.md).
 
 ```
 src/                  Board class, pin map, TFT, rings
-firmware/             Stock Drive + Tremolo firmware
+firmware/             Stock firmware with six effects
 examples/             Blink, Controls, Passthrough, Screen, Midi, Sidechain,
                       HothouseController (a Hothouse as a controller for the emulator)
 libDaisy/             Submodule
@@ -140,9 +140,10 @@ Flashing such an image with the BOOT button replaces the bootloader.
 
 ## Stock firmware
 
-`firmware/` is the image a clone can flash as-is. It runs four
-effects: Drive, Tremolo, Ducker, a compressor keyed from IN 3, and Freeze, an overdub
-loop that can freeze the last bars you played. The four knobs edit the four parameters on the current
+`firmware/` is the image a clone can flash as-is. It runs six
+effects: Drive, Tremolo, Ducker, a compressor keyed from IN 3, Delay, Reverb, and Freeze, an overdub
+loop that can freeze the last bars you played. An options screen sets whether they
+run in series or one at a time. The four knobs edit the four parameters on the current
 screen. The left two buttons change effect. The right two buttons change
 parameter screen. Details are in [firmware/README.md](firmware/README.md).
 
@@ -156,6 +157,7 @@ IN 3 is the sidechain jack. In the audio callback, read frame `i` with
 has run, and DC is removed. `examples/Sidechain` copies that sample to both outputs.
 
 The same ELF or `.bin` can be booted on this machine without a Daisy attached.
+`make run` builds the stock firmware and opens it in the browser emulator.
 The Python runner is the debug oracle. The native core is the fast path. The
 browser page at `emu/web/` runs that core as WebAssembly. See
 [emu/README.md](emu/README.md).

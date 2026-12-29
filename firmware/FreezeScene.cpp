@@ -169,9 +169,6 @@ void FreezeScene::drawHeader(Canvas& g) const {
             text(g, 98, 8, state, Font_11x18, c);
         } else if (panel_.stopped) {
             text(g, 98, 8, "STOPPED", Font_11x18, kDim);
-        } else {
-            std::snprintf(line, sizeof(line), "AFTER %s", panel_.source);
-            text(g, 98, 13, line, Font_7x10, kDim);
         }
     }
     std::snprintf(line, sizeof(line), "%d %s", static_cast<int>(panel_.bpm + 0.5f), panel_.synced ? "SYNC" : "BPM");
