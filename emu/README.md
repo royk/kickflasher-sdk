@@ -60,7 +60,7 @@ New instruction support needs a line in `kf_insn_cases.h`.
 
 The script then rebuilds the native core, boots stock firmware, and checks the
 settled Drive screen hash `a91cf62b`, a 220 Hz tone, Next FX to Tremolo, knob
-turns to both ends, the Ducker with a key on IN 3, a one-bar freeze, the Delay
+turns to both ends, the Ducker with a key on IN 3, a one-bar freeze, the Freeze screen, the Delay
 and Reverb individually and in series, and the update shortcut. It does the
 same with the `.bin`, and boots the Wasm JIT runner when Node is present.
 

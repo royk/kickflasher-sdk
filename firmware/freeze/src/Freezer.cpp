@@ -34,6 +34,7 @@ void Freezer::init(float sampleRate, float* mem, std::size_t framesPerChannel) {
 
 void Freezer::reset() {
     write_ = 0;
+    recorded_ = 0;
     state_ = FreezeState::Off;
     voices_[0] = voices_[1] = Voice{};
     voices_[1].slot = 1;
@@ -85,6 +86,7 @@ std::size_t Freezer::ringIndex(const Voice& v, std::size_t j) const {
 }
 
 float Freezer::raw(const Voice& v, std::size_t j, int ch) const {
+    if (j < v.blank) return 0.f;
     return j < v.copied ? slot_[v.slot][ch][j] : ring_[ch][ringIndex(v, j)];
 }
 
@@ -130,7 +132,7 @@ void Freezer::copyAhead(Voice& v, std::size_t frames) {
         float* const slot = slot_[v.slot][ch];
         std::size_t i = ringIndex(v, from);
         for (std::size_t j = from; j < to; ++j) {
-            slot[j] = ring[i];
+            slot[j] = j < v.blank ? 0.f : ring[i];
             if (++i == cap_) i = 0;
         }
     }
@@ -212,6 +214,7 @@ void Freezer::engage(double boundary) {
     v.len = len;
     // The capture is the last len + seam frames recorded, ending just before this sample.
     v.src = (write_ + cap_ - (len + seam_)) % cap_;
+    v.blank = len + seam_ > recorded_ ? len + seam_ - recorded_ : 0;
     v.originBar = boundary;
     v.lenBars = settings_.lenBars;
 
@@ -329,6 +332,14 @@ bool Freezer::render(bool running, double prev, double pos, float& outL, float& 
 
 void Freezer::record(bool running, float l, float r) {
     if (!running || cap_ == 0) return;
+    if (recorded_ < cap_) {
+        if (recorded_ < fadeInFrames_) {  // comes in from silence, without a click
+            const float g = smoothstep(static_cast<float>(recorded_) * fadeInStep_);
+            l *= g;
+            r *= g;
+        }
+        ++recorded_;
+    }
     ring_[0][write_] = l;
     ring_[1][write_] = r;
     if (++write_ >= cap_) write_ = 0;

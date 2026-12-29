@@ -518,8 +518,8 @@ static void HandleMidi()
 
 static void ProcessFreeze(float* const* io, size_t size)
 {
-    // Individual effects: off its screen, the freeze hears silence and is not heard. It keeps
-    // running, so that the bars it holds are always the last ones.
+    // Individual effects: off its screen, the freeze hears silence and is not heard. Leaving it
+    // resets it. In series it always runs, so it holds the last bars on every screen.
     float        wet_l[kMaxBlock], wet_r[kMaxBlock];
     float*       wet[2] = {wet_l, wet_r};
     const bool   in_use = EffectOn(EFFECT_FREEZE) || faded_in[EFFECT_FREEZE] > 0.f;
@@ -548,6 +548,7 @@ static void ProcessFreeze(float* const* io, size_t size)
     {
         dry_in = false;
         freeze.reset();
+        heard.clear();
     }
 }
 
@@ -614,7 +615,7 @@ static void DrawChain(int current)
     }
 }
 
-static void DrawFreeze(float dt)
+static void UpdateFreezeScene(float dt)
 {
     ui::FreezePanel panel;
     panel.knobs.screen = screen_index;
@@ -639,6 +640,10 @@ static void DrawFreeze(float dt)
     panel.fadeIn     = FreezeFade(kFadeInParam);
     panel.fadeOut    = FreezeFade(kFadeOutParam);
     freeze_scene.update(dt, freeze, heard, panel);
+}
+
+static void DrawFreeze()
+{
     ui::Canvas canvas(hw.display.Framebuffer());
     freeze_scene.draw(canvas, freeze);
     DrawChain(EFFECT_FREEZE);
@@ -704,6 +709,8 @@ static void DrawUi(float dt)
     // The controls can change at any moment. Draw one frame from one state.
     const int effect = effect_index;
     const int page   = screen_index;
+    if(EffectOn(EFFECT_FREEZE))
+        UpdateFreezeScene(dt);
     if(effect == EFFECT_DUCKER)
     {
         DrawDucker(dt);
@@ -711,7 +718,7 @@ static void DrawUi(float dt)
     }
     if(effect == EFFECT_FREEZE)
     {
-        DrawFreeze(dt);
+        DrawFreeze();
         return;
     }
     if(effect == SCREEN_OPTIONS)

@@ -116,6 +116,7 @@ private:
         int slot = 0;
         std::size_t src = 0;     // ring index of the capture's first frame (pre-roll start)
         std::size_t len = 1;     // loop frames (pre-roll not included)
+        std::size_t blank = 0;   // first capture frames, from before a reset: silence
         std::size_t copied = 0;  // capture frames already in the slot (pre-roll included)
         std::size_t pos = 0;     // loop position
         double originBar = 0.0;  // bar the loop's position 0 played on
@@ -151,6 +152,7 @@ private:
     std::size_t seam_ = 1;
     std::size_t write_ = 0; // next ring index
     std::size_t blockFrames_ = 0;
+    std::size_t recorded_ = 0;  // frames in the ring since the last reset, up to all of it
     float sampleRate_ = 48000.f;
     float fadeInStep_ = 1.f, fadeOutStep_ = 1.f;
     std::size_t fadeInFrames_ = 1, fadeOutFrames_ = 1;

@@ -29,6 +29,8 @@ struct FreezePanel {
 
 class FreezeScene {
 public:
+    // Call this while the freeze runs, also when another screen is shown: it has to see a freeze
+    // happen to know what is in the ice.
     void update(float dt, const sl::Engine& e, const HeardTape& tape, const FreezePanel& p);
     void draw(Canvas& g, const sl::Engine& e) const;
 
@@ -61,6 +63,7 @@ private:
     float time_ = 0.f;
     float heat_[kBins] = {};
     int headBin_ = -1;
+    uint32_t clears_ = 0;
     float repeats_ = 1.f;   // short loops appear more than once on the belt
     float fresh_ = 1e6f;    // loops written since a freeze emptied the belt
     float lastHead_ = 0.f;

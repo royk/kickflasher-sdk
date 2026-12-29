@@ -92,6 +92,14 @@ void FreezeScene::update(float dt, const sl::Engine& e, const HeardTape& tape,
     panel_ = p;
     status_ = e.status();
     time_ = std::fmod(time_ + dt, 60.f);
+    if (tape.clears() != clears_) {  // everything was reset: nothing thaws or cools down
+        clears_ = tape.clears();
+        before_ = FreezeState::Off;
+        frost_ = 0.f;
+        headBin_ = -1;
+        for (float& h : heat_) h = 0.f;
+        for (Shard& s : shards_) s.age = 1.f;
+    }
 
     // A loop shorter than two seconds is drawn several times, or the belt would only blur.
     const float seconds = status_.odLenBars * 240.f / std::max(status_.bpm, 30.f);

@@ -4,7 +4,8 @@
  * interpreter on random instructions instead. --freeze-check image plays the
  * stock Freeze effect, which takes too long on the native emulator, and
  * --sync-check image makes it follow a MIDI clock. --effects-check image plays
- * the Delay and Reverb, individually and in series.
+ * the Delay and Reverb, individually and in series. --freeze-view-check image
+ * compares what the Freeze screen shows with what a freeze plays.
  */
 
 #include "kf_cpu.h"
@@ -153,12 +154,14 @@ static double play(KfInterp *m, float level, int blocks)
     return sqrt(sum / (blocks * 48));
 }
 
+static float tap_level = 0.2f; /* what is played while pressing */
+
 static void tap(KfInterp *m, void (*set)(KfInterp *, int, int), int index)
 {
     set(m, index, 1);
-    play(m, 0.2f, 40);
+    play(m, tap_level, 40);
     set(m, index, 0);
-    play(m, 0.2f, 40);
+    play(m, tap_level, 40);
 }
 
 /* Press Freeze and stop playing. Returns when the frozen tone starts. */
@@ -279,6 +282,75 @@ static int effects_check(const char *image)
     return ok ? 0 : 1;
 }
 
+/* Pixels of live audio in the moulds of the Freeze screen, which show what a
+ * freeze would capture. */
+static int in_moulds(KfInterp *m)
+{
+    const uint16_t *fb = kfi_framebuffer(m);
+    const uint16_t cyan = (48 >> 3) << 11 | (196 >> 2) << 5 | 196 >> 3;
+    const uint16_t swapped = (uint16_t)(cyan << 8 | cyan >> 8);
+    int count = 0;
+    for (int y = 50; y < 90; y++)
+        for (int x = 104; x < 310; x++)
+            count += fb[y * 320 + x] == cyan || fb[y * 320 + x] == swapped;
+    return count;
+}
+
+/* Freeze four bars, then listen to all of them. */
+static double freeze_now(KfInterp *m)
+{
+    tap(m, kfi_set_footswitch, 1);
+    play(m, 0.f, 2200);
+    return play(m, 0.f, 8000);
+}
+
+/* The picture must show what a freeze would play. Individually, leaving the
+ * Freeze screen resets both. In series both go on behind the other screens. */
+static int freeze_view_check(const char *image)
+{
+    clock_t started = clock();
+    int shown[4];
+    double heard[2];
+    int moved = 1;
+    tap_level = 0.f;
+    for (int series = 0; series < 2; series++) {
+        KfInterp *m = kfi_create();
+        if (!m || kfi_load_file(m, image) != 0 || kfi_boot(m) != 0) {
+            printf("FAIL freeze-view: boot failed\n");
+            return 1;
+        }
+        if (series) {
+            tap(m, kfi_set_button, 0);
+            tap(m, kfi_set_button, 3);
+            tap(m, kfi_set_button, 1);
+            moved &= kfi_effect_index(m) == 0;
+            play(m, 0.2f, 6000); /* on the Drive screen */
+        }
+        tap(m, kfi_set_button, 0);
+        tap(m, kfi_set_button, 0);
+        moved &= kfi_effect_index(m) == 5;
+        if (!series)
+            play(m, 0.2f, 4000);
+        play(m, 0.f, 200);
+        shown[series * 2] = in_moulds(m);
+        tap(m, kfi_set_button, 0);
+        play(m, 0.f, 100);
+        tap(m, kfi_set_button, 1);
+        play(m, 0.f, 300);
+        moved &= kfi_effect_index(m) == 5;
+        shown[series * 2 + 1] = in_moulds(m);
+        heard[series] = freeze_now(m);
+        kfi_destroy(m);
+    }
+    int ok = moved && shown[0] > 500 && shown[1] == 0 && heard[0] < 0.0001 && shown[2] > 500 && shown[3] > 500 &&
+             heard[1] > 0.05;
+    printf("%s freeze-view moved=%d individual shown=%d back=%d frozen=%.4f | series shown=%d back=%d frozen=%.4f "
+           "sec=%.3f\n",
+           ok ? "PASS" : "FAIL", moved, shown[0], shown[1], heard[0], shown[2], shown[3], heard[1],
+           (double)(clock() - started) / CLOCKS_PER_SEC);
+    return ok ? 0 : 1;
+}
+
 /* A sender at 100 BPM: a tick every 25 ms, so a bar is 2400 ms. */
 static int midi_ms = -1; /* since the start, or -1 for silence */
 
@@ -355,6 +427,8 @@ int main(int argc, char **argv)
         return insn_check(argc > 2 ? atoi(argv[2]) : 60, argc > 3 ? (uint32_t)strtoul(argv[3], NULL, 0) : 1u);
     if (argc > 1 && strcmp(argv[1], "--freeze-check") == 0)
         return freeze_check(argc > 2 ? argv[2] : image);
+    if (argc > 1 && strcmp(argv[1], "--freeze-view-check") == 0)
+        return freeze_view_check(argc > 2 ? argv[2] : image);
     if (argc > 1 && strcmp(argv[1], "--sync-check") == 0)
         return sync_check(argc > 2 ? argv[2] : image);
     if (argc > 1 && strcmp(argv[1], "--effects-check") == 0)
