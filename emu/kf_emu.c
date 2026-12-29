@@ -5,6 +5,7 @@
  */
 
 #include "kf_emu.h"
+#include "kf_encoder.h"
 #include "kf_image.h"
 
 #include <math.h>
@@ -104,7 +105,7 @@ struct KfMachine {
     int audio_callbacks;
     int spi1_bytes;
     int spi3_bytes;
-    float knobs[4];
+    KfEncoder knobs[KF_KNOBS];
     int buttons[4];
     int feet[2];
     float host_in3[KF_AUDIO_FRAMES];
@@ -318,6 +319,9 @@ static int pin_level(KfMachine *m, int port, int pin)
         if (PIN_FEET[i][0] == port && PIN_FEET[i][1] == pin)
             return m->feet[i] ? 0 : 1;
     }
+    int knob = kf_encoder_level(m->knobs, port, pin);
+    if (knob >= 0)
+        return knob;
     uint32_t moder = mem_read32(m, GPIO_BASE + (uint32_t)port * 0x400u);
     uint32_t mode = (moder >> (pin * 2)) & 0x3u;
     if (mode == 0)
@@ -839,22 +843,14 @@ static uint32_t audio_buffer(KfMachine *m, int to_codec)
     return dma_memory(m, (dir == 1u) == (to_codec != 0) ? 0 : 1);
 }
 
+/* IN 3 is the only ADC1 channel. */
 static void fill_adc(KfMachine *m)
 {
-    uint16_t samples[5];
-    for (int i = 0; i < 4; i++) {
-        float k = m->knobs[i];
-        if (k < 0.f)
-            k = 0.f;
-        if (k > 1.f)
-            k = 1.f;
-        samples[i] = (uint16_t)(k * 65535.f);
-    }
-    samples[4] = sidechain_adc(m->host_in3[0]);
+    uint16_t sample = sidechain_adc(m->host_in3[0]);
     uint32_t buffer = dma_memory(m, 2);
     if (!buffer)
         return;
-    uc_mem_write(m->mu, buffer, samples, sizeof(samples));
+    uc_mem_write(m->mu, buffer, &sample, sizeof(sample));
 }
 
 static int dma_stream_enabled(KfMachine *m, int stream)
@@ -940,8 +936,11 @@ static void service_irqs(KfMachine *m)
     if (m->in_exception)
         return;
     fill_adc(m);
-    if (systick_enabled(m) && enter_exception(m, IRQ_SYSTICK))
+    if (systick_enabled(m) && enter_exception(m, IRQ_SYSTICK)) {
+        if (m->booted)
+            kf_encoders_tick(m->knobs);
         return;
+    }
     service_audio(m);
 }
 
@@ -967,10 +966,6 @@ KfMachine *kf_create(void)
     KfMachine *m = calloc(1, sizeof(KfMachine));
     if (!m)
         return NULL;
-    m->knobs[0] = 0.35f;
-    m->knobs[1] = 0.70f;
-    m->knobs[2] = 1.00f;
-    m->knobs[3] = 0.80f;
     if (uc_open(UC_ARCH_ARM, UC_MODE_THUMB | UC_MODE_MCLASS, &m->mu) != UC_ERR_OK) {
         free(m);
         return NULL;
@@ -1088,10 +1083,10 @@ int kf_load_file(KfMachine *m, const char *path)
     return rc;
 }
 
-void kf_set_knob(KfMachine *m, int index, float value)
+void kf_turn_knob(KfMachine *m, int index, int counts)
 {
-    if (index >= 0 && index < 4)
-        m->knobs[index] = value;
+    if (index >= 0 && index < KF_KNOBS)
+        m->knobs[index].left += counts;
 }
 
 void kf_set_button(KfMachine *m, int index, int pressed)

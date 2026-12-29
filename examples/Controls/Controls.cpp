@@ -28,7 +28,7 @@ int main(void)
 
         for(int i = 0; i < Kickflasher::KNOB_LAST; i++)
         {
-            float v = hw.GetKnobValue(static_cast<Kickflasher::Knob>(i));
+            float v = hw.GetKnobValue(static_cast<Kickflasher::KnobIndex>(i));
             int   w = static_cast<int>(v * 180.0f);
             int   y = 48 + i * 28;
             snprintf(line, sizeof(line), "K%d", i + 1);

@@ -18,7 +18,6 @@
 #define TONE_BLOCKS 300
 #define TONE_SKIP_FRAMES 960
 #define NEXT_FX_IDLE_STEPS 250
-#define KNOB_SWEEP_STEPS 20
 
 static double now_sec(void)
 {
@@ -238,31 +237,36 @@ static int pump_audio(KfMachine *m, int blocks)
     return 0;
 }
 
+/* The screen after turning all knobs, or 0 if the emulator stopped. */
+static uint32_t turn_knobs(KfMachine *m, int counts)
+{
+    for (int k = 0; k < 4; k++)
+        kf_turn_knob(m, k, counts);
+    return pump_audio(m, abs(counts) + 150) == 0 ? fb_hash(m) : 0;
+}
+
+/* From wherever a value is, one small turn moves it. It stops at the ends, and
+ * turning back from there works at once. */
 static int check_knobs(KfMachine *m)
 {
     double t0 = now_sec();
-    int start = kf_audio_callbacks(m);
-    uint32_t hash_before = fb_hash(m);
-
-    for (int step = 0; step <= KNOB_SWEEP_STEPS; step++) {
-        float v = (float)step / (float)KNOB_SWEEP_STEPS;
-        for (int k = 0; k < 4; k++)
-            kf_set_knob(m, k, v);
-        if (pump_audio(m, 8) != 0)
-            return fail("knobs", kf_stop_reason(m) ? kf_stop_reason(m) : "emulator froze");
-    }
-    for (int step = KNOB_SWEEP_STEPS; step >= 0; step--) {
-        float v = (float)step / (float)KNOB_SWEEP_STEPS;
-        kf_set_knob(m, 0, v);
-        if (pump_audio(m, 4) != 0)
-            return fail("knobs", kf_stop_reason(m) ? kf_stop_reason(m) : "emulator froze");
-    }
-
-    int got = kf_audio_callbacks(m) - start;
-    if (got < 8)
-        return fail("knobs", "audio callbacks stopped during the sweep");
-    printf("PASS knobs callbacks=%d hash=%08x->%08x sec=%.3f\n",
-           got, hash_before, fb_hash(m), now_sec() - t0);
+    uint32_t start = fb_hash(m);
+    uint32_t nudged = turn_knobs(m, 6);
+    uint32_t top = turn_knobs(m, 150);
+    uint32_t beyond = turn_knobs(m, 50);
+    uint32_t back = turn_knobs(m, -6);
+    uint32_t bottom = turn_knobs(m, -150);
+    if (!start || !nudged || !top || !beyond || !back || !bottom)
+        return fail("knobs", kf_stop_reason(m) ? kf_stop_reason(m) : "emulator froze");
+    if (nudged == start)
+        return fail("knobs", "a small turn changed nothing");
+    if (top == nudged || bottom == back)
+        return fail("knobs", "a long turn changed nothing");
+    if (beyond != top)
+        return fail("knobs", "values went past their end");
+    if (back == top)
+        return fail("knobs", "turning back from the end changed nothing");
+    printf("PASS knobs hash=%08x->%08x sec=%.3f\n", start, bottom, now_sec() - t0);
     return 0;
 }
 
@@ -292,13 +296,15 @@ static double ducked_rms(KfMachine *m, float key_level, int blocks)
 static int check_ducker(KfMachine *m)
 {
     double t0 = now_sec();
-    kf_set_button(m, 1, 1);
-    int rc = pump_audio(m, 30);
-    kf_set_button(m, 1, 0);
-    if (rc != 0 || pump_audio(m, 30) != 0)
-        return fail("ducker", "emulator froze");
-    if (kf_effect_index(m) != 2)
-        return fail("ducker", "a 30 ms tap on Next FX did not reach the Ducker");
+    for (int effect = 2; effect <= 4; effect++) { /* past Delay and Reverb */
+        kf_set_button(m, 1, 1);
+        int rc = pump_audio(m, 30);
+        kf_set_button(m, 1, 0);
+        if (rc != 0 || pump_audio(m, 30) != 0)
+            return fail("ducker", "emulator froze");
+        if (kf_effect_index(m) != effect)
+            return fail("ducker", "a 30 ms tap on Next FX did not reach the next effect");
+    }
     double open = ducked_rms(m, 0.f, 200), ducked = ducked_rms(m, 0.5f, 200);
     if (open < 0.12 || open > 0.16 || ducked < 0.0 || ducked > open * 0.5) {
         char buf[80];

@@ -12,8 +12,7 @@ struct PanelState {
     int screen = 0;
     bool bypass = false;
     float value[4] = {};  // the four parameters on this screen, 0..1
-    float knob[4] = {};
-    bool caught[4] = {};
+    bool locked[4] = {};  // the knob does nothing now
 };
 
 class PressScene {

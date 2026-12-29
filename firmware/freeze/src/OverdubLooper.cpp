@@ -4,6 +4,7 @@
 
 #include "sl/Grid.h"
 #include "sl/Params.h"
+#include "sl/dsp/EqualPower.h"
 #include "sl/dsp/SoftLimiter.h"
 
 namespace sl {
@@ -169,7 +170,7 @@ void OverdubLooper::tick(bool running, double prev, double pos, double spb, floa
         gate_ += gateUp_;
         if (gate_ > 1.f) gate_ = 1.f;
     }
-    const float cg = gate_ >= 1.f ? 1.f : std::sin(1.5707963f * gate_);  // equal-power
+    const float cg = dsp::equalPower(gate_);
 
     // Read (previous passes) before writing.
     render(outL, outR);
@@ -195,7 +196,7 @@ void OverdubLooper::tick(bool running, double prev, double pos, double spb, floa
         dL[head_] = dsp::softLimitAdded(fbL, fbL + addL, kLimiterKnee);
         dR[head_] = dsp::softLimitAdded(fbR, fbR + addR, kLimiterKnee);
 
-        const int bin = static_cast<int>((static_cast<uint64_t>(head_) * kOverviewBins) / lenFrames_);
+        const int bin = static_cast<int>(static_cast<uint32_t>(head_) * kOverviewBins / static_cast<uint32_t>(lenFrames_));
         if (bin != lastBin_) {
             overview_[bin].store(0.f, std::memory_order_relaxed);
             lastBin_ = bin;

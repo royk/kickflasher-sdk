@@ -185,28 +185,31 @@ static int freeze_check(const char *image)
     tap(m, kfi_set_button, 0); /* and to the last effect */
     int effect = kfi_effect_index(m);
     tap(m, kfi_set_button, 3);
-    kfi_set_knob(m, 0, 1.f);
-    play(m, 0.2f, 40);
-    kfi_set_knob(m, 0, 0.f); /* one bar */
+    kfi_turn_knob(m, 0, -200); /* one bar */
+    play(m, 0.2f, 300);
     double played = play(m, 0.2f, 2000);
     tap(m, kfi_set_footswitch, 1);
     play(m, 0.2f, 2000);
     double frozen = play(m, 0.f, 500);
     tap(m, kfi_set_footswitch, 1);
-    play(m, 0.f, 2500);
+    int fading = 0; /* ms between loud and silent: the fade out is one bar */
+    for (int i = 0; i < 4500; i++) {
+        double rms = play(m, 0.f, 1);
+        fading += rms > 0.01 * frozen && rms < 0.8 * frozen;
+    }
     double after = play(m, 0.f, 200);
     play(m, 0.2f, 2000);
     int line = freeze_starts(m);
     tap(m, kfi_set_footswitch, 1);
-    play(m, 0.f, 2500);
+    play(m, 0.f, 4500);
     while ((played_ms - line) % 2000 != 300)
         play(m, 0.2f, 1);
     int pressed = played_ms;
     int next = freeze_starts(m);
     int waited = next - pressed;
-    int ok = line > 0 && abs(waited - 1700) < 5 && effect == 5 && played > 0.1 && fabs(frozen / played - 1.0) < 0.05 && after < 0.001;
-    printf("%s freeze effect=%d played=%.4f frozen=%.4f after=%.4f waited=%d/1700 sec=%.3f\n", ok ? "PASS" : "FAIL",
-           effect, played, frozen, after, waited, (double)(clock() - started) / CLOCKS_PER_SEC);
+    int ok = line > 0 && abs(waited - 1700) < 5 && effect == 5 && played > 0.1 && fabs(frozen / played - 1.0) < 0.05 && after < 0.001 && fading > 1100 && fading < 2000;
+    printf("%s freeze effect=%d played=%.4f frozen=%.4f fading=%d after=%.4f waited=%d/1700 sec=%.3f\n", ok ? "PASS" : "FAIL",
+           effect, played, frozen, fading, after, waited, (double)(clock() - started) / CLOCKS_PER_SEC);
     kfi_destroy(m);
     return ok ? 0 : 1;
 }
@@ -227,7 +230,7 @@ static double tail(KfInterp *m)
     return play(m, 0.f, 300);
 }
 
-/* Stock firmware: 0 Drive, 2 Ducker, 3 Delay, 4 Reverb, 6 Options. Drive is on from
+/* Stock firmware: 0 Drive, 2 Delay, 3 Reverb, 4 Ducker, 6 Options. Drive is on from
  * the start. Neither it nor the Ducker makes a sound of its own. */
 static int effects_check(const char *image)
 {
@@ -237,9 +240,9 @@ static int effects_check(const char *image)
         printf("FAIL effects: boot failed\n");
         return 1;
     }
-    int moved = go_to(m, 3);
+    int moved = go_to(m, 2);
     double delay = tail(m);
-    moved &= go_to(m, 4);
+    moved &= go_to(m, 3);
     double reverb = tail(m);
     play(m, 0.2f, 300);
     moved &= go_to(m, 0); /* leaving an effect ends it */
@@ -250,15 +253,15 @@ static int effects_check(const char *image)
     tap(m, kfi_set_button, 3); /* series */
     moved &= go_to(m, 0);
     double off = tail(m);
-    moved &= go_to(m, 3);
+    moved &= go_to(m, 2);
     tap(m, kfi_set_footswitch, 0);
     moved &= go_to(m, 0);
     double kept = tail(m);
-    moved &= go_to(m, 3);
+    moved &= go_to(m, 2);
     tap(m, kfi_set_footswitch, 0);
     moved &= go_to(m, 0);
     double undone = tail(m);
-    moved &= go_to(m, 4);
+    moved &= go_to(m, 3);
     tap(m, kfi_set_footswitch, 0);
     moved &= go_to(m, 6);
     double series = tail(m);
@@ -313,9 +316,8 @@ static int sync_check(const char *image)
     tap(m, kfi_set_button, 0);
     tap(m, kfi_set_button, 0);
     tap(m, kfi_set_button, 3);
-    kfi_set_knob(m, 0, 1.f);
-    play(m, 0.2f, 40);
-    kfi_set_knob(m, 0, 0.f); /* one bar */
+    kfi_turn_knob(m, 0, -200); /* one bar */
+    play(m, 0.2f, 300);
     play(m, 0.2f, 700);
 
     send(m, 0xFA); /* start: the next tick is bar 1 */

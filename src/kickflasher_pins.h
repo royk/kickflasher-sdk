@@ -14,17 +14,21 @@ namespace kickflasher
     code, if the board lands on different pins.
 
     Reserved on purpose:
-    - D2         GPIO
-    - D22        leftover ADC (A7), or DAC
-    - D26 / D27  GPIO
     - D29 / D30  USB HS
 */
 
-// Four panel pots. D17 to D19 also have ADCs, but the rings need their PWM.
-constexpr daisy::Pin pin_knob_1 = daisy::seed::D15; // A0
-constexpr daisy::Pin pin_knob_2 = daisy::seed::D16; // A1
-constexpr daisy::Pin pin_knob_3 = daisy::seed::D21; // A6
-constexpr daisy::Pin pin_knob_4 = daisy::seed::D23; // A8
+// Four endless knobs: rotary encoders, two GPIO each. If one works backwards,
+// swap its pins.
+constexpr daisy::Pin pin_knob_1a = daisy::seed::D15;
+constexpr daisy::Pin pin_knob_1b = daisy::seed::D16;
+constexpr daisy::Pin pin_knob_2a = daisy::seed::D21;
+constexpr daisy::Pin pin_knob_2b = daisy::seed::D22;
+constexpr daisy::Pin pin_knob_3a = daisy::seed::D23;
+constexpr daisy::Pin pin_knob_3b = daisy::seed::D2;
+constexpr daisy::Pin pin_knob_4a = daisy::seed::D26;
+constexpr daisy::Pin pin_knob_4b = daisy::seed::D27;
+// Four per pulse: 96 for a 24 PPR encoder.
+constexpr int kKnobCountsPerTurn = 96;
 
 // IN 3 sidechain. Seed codec is stereo, so this jack is ADC A5.
 constexpr daisy::Pin pin_sidechain = daisy::seed::D20; // A5

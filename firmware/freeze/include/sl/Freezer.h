@@ -11,15 +11,16 @@
 //
 // Transition (read on the bar where a change happens):
 //   Dancefloor: freeze in and dry out switch on the bar (declick fades). A release brings the dry
-//     back on the bar and drops the freeze within one beat (kDanceTailBars).
-//   Ambient (4 / 8 bars): equal-power crossfade between dry and freeze over that time, in both
+//     back on the bar and fades the freeze over one beat (kDanceTailBars).
+//   Ambient (1 / 4 / 8 bars): equal-power crossfade between dry and freeze over that time, in both
 //     directions. A released tail lingers longer when the overdub Amount would keep it (Amount
-//     per overdub pass, at least kFreezeMinDecayDb per Freeze Length), never shorter.
+//     per overdub pass, at least kFreezeMinDecayDb per Freeze Length), never shorter. After 1 bar
+//     it is over.
 // The dry gain always moves from where it is, so changing your mind mid-transition never jumps.
 //
 // Real-time copy: the history keeps recording while frozen, so the capture is copied out of the
-// ring into its own slot. Copying it all at once would stall the audio thread, so each sample
-// copies two frames. The ring overwrites the capture's oldest frame first, one frame per sample,
+// ring into its own slot. Copying it all at once would stall the audio thread, so each block
+// copies two frames per sample. The ring overwrites the capture's oldest frame first, one frame per sample,
 // starting no earlier than right after the capture (ring capacity >= capture), so the copy
 // (twice as fast, oldest first) always stays ahead of it. Until a frame is copied, playback reads
 // it straight from the ring, where it is still intact for the same reason.
@@ -82,6 +83,7 @@ public:
 
     void setSettings(const Settings& s, double spb);
     void press();
+    void prepareBlock(std::size_t frames);  // before the first render() of every block
 
     // Per sample, before record(). dryGain = how much of the dry signal is heard. Returns true on
     // the sample a freeze engages: the engine then clears the overdub buffer (it is part of the
@@ -133,13 +135,14 @@ private:
     void engage(double boundary);
     void release();
     std::size_t transitionFrames() const;  // 0 = Dancefloor
-    void copyStep(Voice& v);
+    void copyAhead(Voice& v, std::size_t frames);
     void followGrid(Voice& v, double songPos) const;
+    std::size_t ringIndex(const Voice& v, std::size_t j) const;  // of capture frame j
     float raw(const Voice& v, std::size_t j, int ch) const;  // capture frame j (pre-roll first)
     float loopSample(const Voice& v, std::size_t p, int ch) const;
     void fadeOut(Voice& v, bool retire);
     std::size_t gridPos(const Voice& v, double songPos) const;
-    void publishOverview(const Voice& v, std::size_t j);
+    void publishOverview(const Voice& v, std::size_t from, std::size_t to);
     bool holdingDry() const;  // a freeze is (or is about to be) sounding instead of the dry
 
     float* ring_[kNumChannels] = {};
@@ -147,6 +150,7 @@ private:
     std::size_t cap_ = 0;   // frames per ring / slot
     std::size_t seam_ = 1;
     std::size_t write_ = 0; // next ring index
+    std::size_t blockFrames_ = 0;
     float sampleRate_ = 48000.f;
     float fadeInStep_ = 1.f, fadeOutStep_ = 1.f;
     std::size_t fadeInFrames_ = 1, fadeOutFrames_ = 1;

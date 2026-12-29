@@ -8,11 +8,11 @@ six effects, an options screen, four knobs, and the four panel buttons.
 1. **Drive** — DaisySP overdrive, with a one-pole high-pass in front and a
    one-pole tone low-pass after.
 2. **Tremolo** — an LFO that rides the output level.
-3. **Ducker** — a compressor keyed from IN 3. The level of IN 3 turns IN 1 and
-   IN 2 down. On the screen a hydraulic press squeezes the audio as you
+3. **Delay** — stereo, with filtered repeats, ping-pong, and a time that can follow the tempo.
+4. **Reverb** — stereo, from a small room to a 20 s tail.
+5. **Ducker** — a compressor keyed from IN 3. The level of IN 3 turns the sound
+   down, with its repeats and reverb. On the screen a hydraulic press squeezes the audio as you
    hear it, and a conveyor belt carries it away. The gauge shows IN 3, with the threshold in red.
-4. **Delay** — stereo, with filtered repeats, ping-pong, and a time that can follow the tempo.
-5. **Reverb** — stereo, from a small room to a 20 s tail.
 6. **Freeze** — an overdub loop and a freeze that repeats the last bars you heard.
 
 ## Options: individual or series
@@ -35,7 +35,7 @@ effects were on. It is saved a second after you make it.
 
 | Control | Action |
 | --- | --- |
-| Knobs 1–4 | The four parameters on the current screen |
+| Knobs 1–4 | The four parameters on the current screen. They turn without end |
 | Left button | Previous effect |
 | Second button | Next effect |
 | Third button | Previous parameter screen. On the Options screen: Individual |
@@ -44,9 +44,9 @@ effects were on. It is saved a second after you make it.
 | Right footswitch | Freeze. In series on every screen, otherwise on the Freeze screen |
 | Both footswitches, 1.5 s | Update mode: wait for new firmware over USB |
 
-Each effect has two screens of four parameters. After a screen or effect
-change, a knob does nothing until it reaches or passes the stored value, so paging
-does not jump the sound.
+Each effect has two screens of four parameters. A knob always moves a value from where
+it is, so changing the screen or effect never makes the sound jump. Slow turns move in
+fine steps, fast ones in bigger steps.
 
 ### Drive
 
@@ -61,18 +61,6 @@ does not jump the sound.
 | --- | --- | --- | --- | --- |
 | 1 | Rate | Depth | Mix | Level |
 | 2 | Wave | Stereo | Smooth | Pulse |
-
-### Ducker
-
-| Screen | Knob 1 | Knob 2 | Knob 3 | Knob 4 |
-| --- | --- | --- | --- | --- |
-| 1 | Threshold | Ratio | Attack | Release |
-| 2 | Range | Hold | Key | Level |
-
-Range is the most it may turn down. Key filters what it hears of IN 3: left is
-only the lows, the middle is everything, right is only the highs. The left ring
-gets brighter with the level of IN 3, the right ring with the gain reduction, up
-to 24 dB.
 
 ### Delay
 
@@ -95,6 +83,18 @@ makes it wobble like tape, and Ping moves from straight stereo to ping-pong.
 For Delay and Reverb, Mix leaves the dry sound alone up to the middle and then fades it out.
 Level is unchanged in the middle and adds up to 12 dB.
 
+### Ducker
+
+| Screen | Knob 1 | Knob 2 | Knob 3 | Knob 4 |
+| --- | --- | --- | --- | --- |
+| 1 | Threshold | Ratio | Attack | Release |
+| 2 | Range | Hold | Key | Level |
+
+Range is the most it may turn down. Key filters what it hears of IN 3: left is
+only the lows, the middle is everything, right is only the highs. The left ring
+gets brighter with the level of IN 3, the right ring with the gain reduction, up
+to 24 dB.
+
 ### Freeze
 
 | Screen | Knob 1 | Knob 2 | Knob 3 | Knob 4 |
@@ -112,8 +112,9 @@ clean sound, and holds only what you played on its screen.
   you heard start to repeat, your dry sound is muted, and the overdub loop empties.
   Press again to let go on the next bar. Pressing while it is armed cancels.
 - **Fade in** is how the freeze takes over from your live sound: at once on the bar line,
-  or as a crossfade over 4 or 8 bars.
-- **Fade out** is how it gives way when you let go: within a beat, or over 4 or 8 bars.
+  or as a crossfade over 1, 4 or 8 bars.
+- **Fade out** is how it gives way when you let go: over a beat, with your live sound back at once,
+  or as a crossfade over 1, 4 or 8 bars. After 4 or 8, it can linger as long as Amount would keep it.
 - **Tempo** is 60 to 180 BPM. To tap it, go to the Freeze screen and hold the left
   footswitch until it says TAP NOW, let go, and tap. The first tap is beat one. It is
   set when you stop tapping.

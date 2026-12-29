@@ -71,7 +71,6 @@ export class KfMachine {
     this.audioCallbacks = 0;
     this.spi1Bytes = 0;
     this.spi3Bytes = 0;
-    this.knobs = [0.35, 0.70, 1.00, 0.80];
     this.buttons = [false, false, false, false];
     this.feet = [false, false];
     this.inException = false;
@@ -757,14 +756,7 @@ export class KfMachine {
   fillAdc() {
     const buffer = this.dmaMemory(2);
     if (!buffer) return;
-    const buf = new Uint8Array(8);
-    for (let i = 0; i < 4; i++) {
-      const k = Math.max(0, Math.min(1, this.knobs[i]));
-      const s = (k * 65535) & 0xffff;
-      buf[i * 2] = s & 255;
-      buf[i * 2 + 1] = s >>> 8;
-    }
-    this.mu.mem_write(buffer, buf);
+    this.mu.mem_write(buffer, new Uint8Array([0xff, 0x7f])); // only IN 3: silence
   }
 
   dmaEnabled(stream) {

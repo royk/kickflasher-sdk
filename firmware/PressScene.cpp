@@ -222,18 +222,11 @@ void PressScene::drawParams(Canvas& g) const {
     for (int i = 0; i < 4; ++i) {
         const int x = 12 + i * 76;
         const int param = panel_.screen * 4 + i;
-        const Rgb c = panel_.caught[i] ? kCyan : kDim;
         text(g, x, 178, duck::kParams[param].name, Font_7x10, kText);
         duck::format(param, panel_.value[i], line, sizeof(line));
-        text(g, x, 192, line, Font_7x10, panel_.caught[i] ? kCyan : kAmber);
+        text(g, x, 192, line, Font_7x10, kCyan);
         g.rect(x, 208, 64, 7, kDark);
-        g.rect(x, 208, static_cast<int>(panel_.value[i] * 64.f + 0.5f), 7, c);
-        // Until the knob reaches the stored value, show where the knob is.
-        if (!panel_.caught[i]) {
-            const int at = x + static_cast<int>(panel_.knob[i] * 62.f);
-            g.rect(at, 205, 2, 13, kAmber);
-            text(g, x, 222, "CATCH", Font_6x8, kAmber);
-        }
+        g.rect(x, 208, static_cast<int>(panel_.value[i] * 64.f + 0.5f), 7, kCyan);
     }
 }
 

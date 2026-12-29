@@ -51,11 +51,12 @@ inline constexpr double kFreezeLengthBars[] = {1.0, 2.0, 4.0, 8.0};
 constexpr int kNumFreezeLengths = 4;
 
 // How freeze transitions sound (the Hothouse's 3-way toggle):
-//   Dancefloor: everything switches on the bar; a release drops the freeze within one beat.
-//   Ambient: freeze in/out crossfades with the dry signal over 1 bar, or over Freeze Length.
-enum class Transition : uint8_t { Dancefloor = 0, Ambient4Bars, Ambient8Bars };
-inline constexpr const char* kTransitionLabels[] = {"Dancefloor", "Ambient 4 bars", "Ambient 8 bars"};
-constexpr int kNumTransitions = 3;
+//   Dancefloor: everything switches on the bar; a release fades the freeze over one beat.
+//   Ambient: freeze in/out crossfades with the dry signal over 1, 4 or 8 bars.
+enum class Transition : uint8_t { Dancefloor = 0, Ambient1Bar, Ambient4Bars, Ambient8Bars };
+inline constexpr const char* kTransitionLabels[] = {"Dancefloor", "Ambient 1 bar", "Ambient 4 bars",
+                                                     "Ambient 8 bars"};
+constexpr int kNumTransitions = 4;
 
 // Overdub looper length (bars).
 inline constexpr const char* kOverdubLengthLabels[] = {"1/32", "1/16", "1/8", "1/4", "1/3",

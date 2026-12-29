@@ -374,13 +374,9 @@ void FreezeScene::drawParams(Canvas& g) const {
         if (!panel_.names[i]) continue;
         const int x = 12 + i * 76;
         text(g, x, 178, panel_.names[i], Font_7x10, kText);
-        text(g, x, 192, panel_.text[i], Font_7x10, k.caught[i] ? kCyan : kAmber);
+        text(g, x, 192, panel_.text[i], Font_7x10, k.locked[i] ? kDim : kCyan);
         g.rect(x, 208, 64, 7, kDark);
-        g.rect(x, 208, static_cast<int>(k.value[i] * 64.f + 0.5f), 7, k.caught[i] ? kCyan : kDim);
-        if (!k.caught[i]) {
-            g.rect(x + static_cast<int>(k.knob[i] * 62.f), 205, 2, 13, kAmber);
-            text(g, x, 222, "CATCH", Font_6x8, kAmber);
-        }
+        g.rect(x, 208, static_cast<int>(k.value[i] * 64.f + 0.5f), 7, k.locked[i] ? kDim : kCyan);
     }
 }
 

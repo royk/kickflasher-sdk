@@ -16,7 +16,7 @@ schematic freezes the wiring. Details live in [docs/pinout.md](docs/pinout.md).
 - 2 in / 2 out on the Seed codec, plus IN 3 sidechain on ADC A5
 - USB-C for MIDI and flashing
 - MIDI IN and MIDI OUT jacks (MIDI OUT is not used yet)
-- 4 knobs, 4 buttons, 2 footswitches
+- 4 endless knobs (rotary encoders), 4 buttons, 2 footswitches
 - 2" IPS TFT (assumed ST7789, 320x240 landscape)
 - An RGB LED ring at each footswitch, one color at a time per ring
 
@@ -141,7 +141,7 @@ Flashing such an image with the BOOT button replaces the bootloader.
 ## Stock firmware
 
 `firmware/` is the image a clone can flash as-is. It runs six
-effects: Drive, Tremolo, Ducker, a compressor keyed from IN 3, Delay, Reverb, and Freeze, an overdub
+effects: Drive, Tremolo, Delay, Reverb, Ducker, a compressor keyed from IN 3, and Freeze, an overdub
 loop that can freeze the last bars you played. An options screen sets whether they
 run in series or one at a time. The four knobs edit the four parameters on the current
 screen. The left two buttons change effect. The right two buttons change
@@ -209,7 +209,7 @@ int main(void)
 ```
 
 `Init()` brings up the Seed, knobs, buttons, footswitches, TFT, rings, and
-USB MIDI. Call `StartAdc()` before reading knobs. Call `ProcessAllControls()`
+USB MIDI. Call `StartAdc()` before reading IN 3. Call `ProcessAllControls()`
 from the main loop, about once per millisecond, so switch debounce can see
 eight 1 kHz samples. `display.Update()` sends only what changed, but a whole new
 screen still blocks that loop for about 100 ms. For quick buttons, call
@@ -233,6 +233,11 @@ static void AudioCallback(AudioHandle::InputBuffer in, AudioHandle::OutputBuffer
 ```
 
 ## Board API
+
+The knobs are rotary encoders without end stops. `hw.knob1.Value()` is a value from 0 to 1
+that the knob moves, and `SetValue()` sets where it starts. If one knob works on several
+values, add `hw.knob1.Delta()` to the current one instead. The board class reads the knobs
+in `HAL_SYSTICK_Callback()`, so firmware cannot define that function itself.
 
 The class follows Daisy Pod:
 

@@ -208,7 +208,7 @@ static void usage(const char *argv0)
     fprintf(stderr,
             "usage: %s [--elf file] [--bin file] [--ppm file] [--bench blocks]\n"
             "          [--host-audio] [--tone hz] [--wav-in file] [--wav-out file]\n"
-            "          [--knob n value] [--button n] [--footswitch n]\n"
+            "          [--knob n counts] [--button n] [--footswitch n]\n"
             "          [--sidechain hz]\n",
             argv0);
 }
@@ -223,8 +223,7 @@ int main(int argc, char **argv)
     int host_audio = 0;
     float tone_hz = 0.f;
     float sidechain_hz = 0.f;
-    float knobs[4];
-    int knob_set[4] = {0, 0, 0, 0};
+    int knobs[4] = {0, 0, 0, 0};
     int buttons[4] = {0, 0, 0, 0};
     int feet[2] = {0, 0};
     WavBuffer wav = {0};
@@ -254,13 +253,12 @@ int main(int argc, char **argv)
             host_audio = 1;
         } else if (!strcmp(argv[i], "--knob") && i + 2 < argc) {
             int index = atoi(argv[++i]);
-            float value = (float)atof(argv[++i]);
+            int counts = atoi(argv[++i]);
             if (index < 1 || index > 4) {
                 usage(argv[0]);
                 return 2;
             }
-            knobs[index - 1] = value;
-            knob_set[index - 1] = 1;
+            knobs[index - 1] = counts;
         } else if (!strcmp(argv[i], "--button") && i + 1 < argc) {
             int index = atoi(argv[++i]);
             if (index < 1 || index > 4) {
@@ -297,8 +295,6 @@ int main(int argc, char **argv)
         return 1;
     }
     for (int i = 0; i < 4; i++) {
-        if (knob_set[i])
-            kf_set_knob(m, i, knobs[i]);
         if (buttons[i])
             kf_set_button(m, i, 1);
     }
@@ -317,6 +313,15 @@ int main(int argc, char **argv)
         return 1;
     }
     double t1 = now_sec();
+
+    int most = 0;
+    for (int i = 0; i < 4; i++) {
+        kf_turn_knob(m, i, knobs[i]);
+        if (abs(knobs[i]) > most)
+            most = abs(knobs[i]);
+    }
+    if (most > 0)
+        kf_run_idle(m, (most + 400) * 250); /* turn, and draw */
 
     printf("pc=0x%08x\n", kf_pc(m));
     printf("spi1_bytes=%d\n", kf_spi1_bytes(m));

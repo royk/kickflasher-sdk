@@ -12,7 +12,7 @@ int kf_load(KfInterp *m, const uint8_t *data, int len)
 {
     return kfi_load(m, data, (size_t)len);
 }
-void kf_set_knob(KfInterp *m, int index, float value) { kfi_set_knob(m, index, value); }
+void kf_turn_knob(KfInterp *m, int index, int counts) { kfi_turn_knob(m, index, counts); }
 void kf_set_button(KfInterp *m, int index, int pressed) { kfi_set_button(m, index, pressed); }
 void kf_set_footswitch(KfInterp *m, int index, int pressed) { kfi_set_footswitch(m, index, pressed); }
 void kf_set_sidechain(KfInterp *m, const float *samples, int frames)

@@ -110,6 +110,8 @@ void Engine::process(const float* const* in, float* const* out, std::size_t fram
         freezer_.transportStopped();
     }
 
+    freezer_.prepareBlock(frames);
+
     // --- audio ---------------------------------------------------------------------
     for (std::size_t i = 0; i < frames; ++i) {
         const float inL = in[0][i];

@@ -2,7 +2,7 @@
 
 This runs the same `Kickflasher.elf` or `.bin` the Daisy would flash. It
 emulates the STM32H750 Cortex-M7 and the peripherals libDaisy touches at
-boot: clocks, SysTick, QSPI, SDRAM, SAI DMA audio, ADC knobs, GPIO, and the
+boot: clocks, SysTick, QSPI, SDRAM, SAI DMA audio, ADC, encoder knobs, GPIO, and the
 SPI display, LED rings and the MIDI IN jack. USB MIDI is stubbed so `Init()` can return.
 
 No Daisy or ST-Link is required.
@@ -59,8 +59,8 @@ node emu/web/kf_jit.js --insn-check 1500 7
 New instruction support needs a line in `kf_insn_cases.h`.
 
 The script then rebuilds the native core, boots stock firmware, and checks the
-settled Drive screen hash `a91cf62b`, a 220 Hz tone, Next FX to Tremolo, a
-knob sweep, the Ducker with a key on IN 3, a one-bar freeze, the Delay
+settled Drive screen hash `a91cf62b`, a 220 Hz tone, Next FX to Tremolo, knob
+turns to both ends, the Ducker with a key on IN 3, a one-bar freeze, the Delay
 and Reverb individually and in series, and the update shortcut. It does the
 same with the `.bin`, and boots the Wasm JIT runner when Node is present.
 
@@ -80,7 +80,7 @@ and LED state.
 make -C emu
 emu/kf_emu_native --elf firmware/build/Kickflasher.elf --ppm /tmp/kf-native.ppm --bench 500 --host-audio
 emu/kf_emu_native --bin firmware/build/Kickflasher.bin --bench 200
-emu/kf_emu_native --elf firmware/build/Kickflasher.elf --tone 220 --wav-out /tmp/kf.wav --knob 1 0.5 --button 2
+emu/kf_emu_native --elf firmware/build/Kickflasher.elf --tone 220 --wav-out /tmp/kf.wav --knob 1 40 --button 2
 emu/.venv/bin/python emu/compare.py
 ```
 
@@ -88,8 +88,9 @@ emu/.venv/bin/python emu/compare.py
 and checks audio callback count, framebuffer occupancy, `effect_index`, and
 SPI1 byte count.
 
-`--knob n value`, `--button n`, and `--footswitch n` use 1-based indices
-and are applied before boot. `--tone hz`, `--wav-in file`, and
+`--knob n counts`, `--button n`, and `--footswitch n` use 1-based indices.
+Switches are held from before boot. Knobs turn after it: 96 counts are one turn,
+and a negative number turns counterclockwise. `--tone hz`, `--wav-in file`, and
 `--wav-out file` feed host audio. `--sidechain hz` feeds IN 3.
 `--wav-in` accepts 16-bit PCM WAV.
 
@@ -189,7 +190,9 @@ through the page.
    the Hothouse connects to its toggles and knob 4.
 3. Connect it over the Daisy's USB port and click **Connect Hothouse**, in Chrome.
 
-Knobs 1-4 and both footswitches do what they do on the pedal, and the two LEDs follow the
+Knobs 1-4 and both footswitches do what they do on the pedal, but these knobs have ends.
+Their movement turns the endless knobs of the pedal, and turning one all the way takes the
+value all the way. If a knob is already at its end, turn it back first. The footswitches and the two LEDs follow the
 rings. The buttons stay on the page. To flash it again, hold the left footswitch while
 connecting power.
 

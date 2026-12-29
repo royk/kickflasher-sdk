@@ -3,6 +3,7 @@
 #define KICKFLASHER_H
 
 #include "daisy_seed.h"
+#include "kickflasher_knob.h"
 #include "kickflasher_midi.h"
 #include "kickflasher_pins.h"
 #include "kickflasher_rings.h"
@@ -21,7 +22,7 @@ namespace kickflasher
 class Kickflasher
 {
   public:
-    enum Knob
+    enum KnobIndex
     {
         KNOB_1,
         KNOB_2,
@@ -90,7 +91,8 @@ class Kickflasher
         new firmware over USB. Main loop only. Does not return. */
     void EnterUpdateMode();
 
-    float GetKnobValue(Knob k);
+    /** Knob::Value(), 0..1. See Knob::Delta() for a knob that works on several values. */
+    float GetKnobValue(KnobIndex k);
 
     /** First IN 3 sample of this audio block, in [-1, 1]. */
     float GetSidechain() const;
@@ -105,8 +107,8 @@ class Kickflasher
     void SetRing(Ring ring, uint8_t r, uint8_t g, uint8_t b);
 
     daisy::DaisySeed      seed;
-    daisy::AnalogControl  knob1, knob2, knob3, knob4;
-    daisy::AnalogControl* knobs[KNOB_LAST];
+    Knob                  knob1, knob2, knob3, knob4;
+    Knob*                 knobs[KNOB_LAST];
     daisy::AnalogControl  sidechain;
     daisy::Switch         button1, button2, button3, button4;
     daisy::Switch*        buttons[BUTTON_LAST];

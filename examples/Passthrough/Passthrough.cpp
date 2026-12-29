@@ -21,7 +21,7 @@ void AudioCallback(AudioHandle::InputBuffer  in,
 int main(void)
 {
     hw.Init();
-    hw.StartAdc();
+    hw.knob1.SetValue(0.8f);
 
     hw.display.Fill(Rgb565(8, 10, 12));
     hw.display.WriteString(12, 12, "Passthrough", Font_11x18, Rgb565(232, 156, 48), Rgb565(8, 10, 12));

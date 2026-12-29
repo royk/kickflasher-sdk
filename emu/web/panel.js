@@ -1,12 +1,12 @@
-import { connectHothouse } from "./kf_hothouse.js?v=boot27";
-import { openMidiClock } from "./kf_midi_clock.js?v=boot27";
+import { connectHothouse } from "./kf_hothouse.js?v=boot29";
+import { openMidiClock } from "./kf_midi_clock.js?v=boot29";
 
 const screen = document.getElementById("screen");
 const ctx = screen.getContext("2d");
 const statusEl = document.getElementById("status");
-const worker = new Worker(new URL("./kf_worker.js?v=boot27", import.meta.url), { type: "module" });
+const worker = new Worker(new URL("./kf_worker.js?v=boot29", import.meta.url), { type: "module" });
 
-const knobDefaults = [0.35, 0.70, 1.00, 0.80];
+const KNOB_COUNTS_PER_TURN = 96; // the knobs are endless
 const defaultLabels = {
   firmware: "Kickflasher",
   knobs: ["K1", "K2", "K3", "K4"],
@@ -59,10 +59,6 @@ function cloneLabels(src) {
   };
 }
 
-function knobRotation(value) {
-  return `${-135 + value * 270}deg`;
-}
-
 function applyLabels(next) {
   labels = cloneLabels(next);
   document.getElementById("fw-name").textContent = labels.firmware;
@@ -113,23 +109,19 @@ defaultLabels.knobs.forEach((name, index) => {
   knob.type = "button";
   knob.className = "knob";
   knob.setAttribute("aria-label", "Knob " + (index + 1));
-  knob.innerHTML = `<span class="knob-dial"><span class="knob-mark"></span></span><span class="knob-label">${name}</span>`;
-  const mark = knob.querySelector(".knob-mark");
-  let value = knobDefaults[index];
-  const send = () => {
-    worker.postMessage({ type: "knob", index, value });
-    mark.style.transform = `translateX(-50%) rotate(${knobRotation(value)})`;
-    knob.setAttribute("aria-valuenow", String(Math.round(value * 100)));
+  knob.innerHTML = `<span class="knob-dial"></span><span class="knob-label">${name}</span>`;
+  let turned = 0;
+  let rest = 0; // less than one count
+  knob.turn = (counts) => {
+    rest += counts;
+    const whole = Math.trunc(rest);
+    rest -= whole;
+    if (!whole) return;
+    turned += whole;
+    worker.postMessage({ type: "knob", index, counts: whole });
+    knob.style.setProperty("--turned", `${(turned * 360) / KNOB_COUNTS_PER_TURN}deg`); // the ridges
   };
-  knob.setAttribute("role", "slider");
-  knob.setAttribute("aria-valuemin", "0");
-  knob.setAttribute("aria-valuemax", "100");
-  send();
-  knob.turnTo = (next) => {
-    value = next;
-    send();
-  };
-  knob.resend = send;
+  knob.setAttribute("role", "spinbutton");
 
   let dragging = false;
   let lastY = 0;
@@ -140,19 +132,23 @@ defaultLabels.knobs.forEach((name, index) => {
   });
   knob.addEventListener("pointermove", (event) => {
     if (!dragging) return;
-    const dy = lastY - event.clientY;
+    knob.turn(lastY - event.clientY);
     lastY = event.clientY;
-    value = Math.min(1, Math.max(0, value + dy / 180));
-    send();
   });
   const stop = () => { dragging = false; };
   knob.addEventListener("pointerup", stop);
   knob.addEventListener("pointercancel", stop);
   knob.addEventListener("wheel", (event) => {
     event.preventDefault();
-    value = Math.min(1, Math.max(0, value + (event.deltaY < 0 ? 0.03 : -0.03)));
-    send();
+    const pixels = event.deltaY * (event.deltaMode === WheelEvent.DOM_DELTA_PIXEL ? 1 : 33);
+    knob.turn(-pixels * 0.08);
   }, { passive: false });
+  knob.addEventListener("keydown", (event) => {
+    const counts = { ArrowUp: 4, ArrowRight: 4, ArrowDown: -4, ArrowLeft: -4 }[event.key];
+    if (!counts) return;
+    event.preventDefault();
+    knob.turn(counts);
+  });
   document.getElementById("knobs").appendChild(knob);
   knobs.push(knob);
 });
@@ -297,7 +293,7 @@ const el = (id) => document.getElementById(id);
 async function ensureAudio() {
   if (!audioCtx) {
     audioCtx = new AudioContext({ sampleRate: 48000, latencyHint: 0 });
-    await audioCtx.audioWorklet.addModule("./kf_audio_worklet.js?v=boot27");
+    await audioCtx.audioWorklet.addModule("./kf_audio_worklet.js?v=boot29");
     audioNode = new AudioWorkletNode(audioCtx, "kf-audio", {
       numberOfInputs: 2,
       outputChannelCount: [2],
@@ -596,7 +592,7 @@ document.getElementById("load-stock").addEventListener("click", () => {
 
 async function useHothouse() {
   hothouse = await connectHothouse({
-    knob: (index, value) => knobs[index].turnTo(value),
+    knob: (index, counts) => knobs[index].turn(counts),
     foot: (index, pressed) => (pressed ? feet[index].press() : feet[index].release()),
     connection: (on) => {
       el("hothouse").textContent = on ? "Hothouse connected" : "Waiting for Hothouse";
@@ -819,7 +815,6 @@ worker.onmessage = (event) => {
   const msg = event.data;
   if (msg.type === "status") setStatus(msg.text);
   else if (msg.type === "booted") {
-    knobs.forEach((knob) => knob.resend());
     setStatus("Booted in " + (msg.bootMs / 1000).toFixed(1) + " s");
   }
   else if (msg.type === "frame") {

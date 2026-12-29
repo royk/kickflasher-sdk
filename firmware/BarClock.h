@@ -24,7 +24,7 @@ public:
 
     void init(float sampleRate) { sampleRate_ = sampleRate; }
 
-    // Whole BPM only, with some reluctance to move: a noisy knob must not bend the loops.
+    // Whole BPM only, with some reluctance to move: a trembling hand must not bend the loops.
     void setFromKnob(float value) {
         if (synced_) return;
         const float bpm = bpmOf(value);

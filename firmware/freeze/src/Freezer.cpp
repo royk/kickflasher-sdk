@@ -3,12 +3,13 @@
 #include <cmath>
 
 #include "sl/Grid.h"
+#include "sl/dsp/EqualPower.h"
 
 namespace sl {
 
 namespace {
 inline float smoothstep(float x) { return x * x * (3.f - 2.f * x); }
-inline float equalPower(double x) { return x >= 1.0 ? 1.f : static_cast<float>(std::sin(1.5707963267948966 * x)); }
+inline float equalPower(double x) { return dsp::equalPower(static_cast<float>(x)); }
 }  // namespace
 
 void Freezer::init(float sampleRate, float* mem, std::size_t framesPerChannel) {
@@ -77,8 +78,14 @@ void Freezer::press() {
     }
 }
 
+// Instead of a division, which this is too often used for.
+std::size_t Freezer::ringIndex(const Voice& v, std::size_t j) const {
+    const std::size_t i = v.src + j;
+    return i < cap_ ? i : i - cap_;
+}
+
 float Freezer::raw(const Voice& v, std::size_t j, int ch) const {
-    return j < v.copied ? slot_[v.slot][ch][j] : ring_[ch][(v.src + j) % cap_];
+    return j < v.copied ? slot_[v.slot][ch][j] : ring_[ch][ringIndex(v, j)];
 }
 
 float Freezer::loopSample(const Voice& v, std::size_t p, int ch) const {
@@ -94,24 +101,48 @@ float Freezer::loopSample(const Voice& v, std::size_t p, int ch) const {
     return x;
 }
 
-void Freezer::publishOverview(const Voice& v, std::size_t j) {
-    if (j < seam_) return;
-    const auto bin = static_cast<int>((static_cast<uint64_t>(j - seam_) * kOverviewBins) / v.len);
-    const float l = std::fabs(slot_[v.slot][0][j]), r = std::fabs(slot_[v.slot][1][j]);
-    const float peak = l > r ? l : r;
-    if (bin < kOverviewBins && peak > overview_[bin].load(std::memory_order_relaxed))
+// The peaks of capture frames from..to, for the screen.
+void Freezer::publishOverview(const Voice& v, std::size_t from, std::size_t to) {
+    static_assert(maxLoopFrames(96000.f) < UINT32_MAX / kOverviewBins, "32 bits are enough");
+    const auto len = static_cast<uint32_t>(v.len);
+    std::size_t j = from > seam_ ? from : seam_;
+    while (j < to) {
+        const uint32_t bin = static_cast<uint32_t>(j - seam_) * kOverviewBins / len;
+        if (bin >= static_cast<uint32_t>(kOverviewBins)) return;
+        const std::size_t binEnd = seam_ + ((bin + 1) * len + kOverviewBins - 1) / kOverviewBins;
+        const std::size_t end = binEnd < to ? binEnd : to;
+        float peak = overview_[bin].load(std::memory_order_relaxed);
+        for (; j < end; ++j) {
+            const float l = std::fabs(slot_[v.slot][0][j]), r = std::fabs(slot_[v.slot][1][j]);
+            if (l > peak) peak = l;
+            if (r > peak) peak = r;
+        }
         overview_[bin].store(peak, std::memory_order_relaxed);
+    }
 }
 
-void Freezer::copyStep(Voice& v) {
-    // Two frames per sample: stays ahead of the ring overwriting the capture (see header).
-    const std::size_t total = v.len + seam_;
-    for (int n = 0; n < 2 && v.copied < total; ++n) {
-        const std::size_t j = v.copied;
-        for (int ch = 0; ch < kNumChannels; ++ch) slot_[v.slot][ch][j] = ring_[ch][(v.src + j) % cap_];
-        ++v.copied;
-        if (current_ >= 0 && &v == &voices_[current_]) publishOverview(v, j);
+void Freezer::copyAhead(Voice& v, std::size_t frames) {
+    const std::size_t from = v.copied, total = v.len + seam_;
+    const std::size_t to = from + frames < total ? from + frames : total;
+    if (from >= to) return;
+    for (int ch = 0; ch < kNumChannels; ++ch) {
+        const float* const ring = ring_[ch];
+        float* const slot = slot_[v.slot][ch];
+        std::size_t i = ringIndex(v, from);
+        for (std::size_t j = from; j < to; ++j) {
+            slot[j] = ring[i];
+            if (++i == cap_) i = 0;
+        }
     }
+    v.copied = to;
+    if (current_ >= 0 && &v == &voices_[current_]) publishOverview(v, from, to);
+}
+
+void Freezer::prepareBlock(std::size_t frames) {
+    // Two frames per sample: stays ahead of the ring overwriting the capture (see header).
+    blockFrames_ = frames;
+    for (Voice& v : voices_)
+        if (v.active) copyAhead(v, 2 * frames);
 }
 
 void Freezer::fadeOut(Voice& v, bool retire) {
@@ -146,6 +177,7 @@ std::size_t Freezer::transitionFrames() const {
     double bars = 0.0;
     switch (settings_.transition) {
         case Transition::Dancefloor: return 0;
+        case Transition::Ambient1Bar: bars = 1.0; break;
         case Transition::Ambient4Bars: bars = 4.0; break;
         case Transition::Ambient8Bars: bars = 8.0; break;
     }
@@ -200,23 +232,28 @@ void Freezer::engage(double boundary) {
     state_ = FreezeState::Frozen;
     sinceChange_ = 0.0;
     for (auto& b : overview_) b.store(0.f, std::memory_order_relaxed);
+    // The rest of this block may already overwrite the oldest frames.
+    copyAhead(v, 2 * blockFrames_);
 }
 
 void Freezer::release() {
     Voice& v = voices_[current_];
     const std::size_t xf = transitionFrames();
     v.decaying = true;
+    v.rel = 1.0;
     if (xf) {
         // Ambient: the tail crossfades out as the dry swells in, and lingers longer at the
-        // Amount rate when that is slower.
-        v.decay = 0.f;
-        v.rel = 1.0;
+        // Amount rate when that is slower. Not after 1 bar, which would then last for many.
+        v.decay = settings_.transition == Transition::Ambient1Bar
+                      ? static_cast<float>(std::pow(static_cast<double>(kFreezeSilence), 1.0 / static_cast<double>(xf)))
+                      : 0.f;
         v.relStep = 1.0 / static_cast<double>(xf);
         dryStep_ = 1.0 / static_cast<double>(xf);
     } else {
-        // Dancefloor: the tail is gone within a beat, the dry is back on the bar.
+        // Dancefloor: the tail takes a beat to go, the dry is back on the bar.
         const double beat = kDanceTailBars * spb_;
         v.decay = static_cast<float>(std::pow(static_cast<double>(kFreezeSilence), 1.0 / (beat > 1.0 ? beat : 1.0)));
+        v.relStep = 1.0 / (beat > 1.0 ? beat : 1.0);
         dryStep_ = fadeInStep_;
     }
     state_ = FreezeState::Off;
@@ -253,7 +290,6 @@ bool Freezer::render(bool running, double prev, double pos, float& outL, float& 
 
     for (Voice& v : voices_) {
         if (!v.active) continue;
-        copyStep(v);
         if (v.resync && v.fade <= 0.0) {
             if (!running) continue;  // parked until the transport runs again
             v.pos = gridPos(v, pos);

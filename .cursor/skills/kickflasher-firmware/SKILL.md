@@ -36,7 +36,7 @@ Treat the SDK root as `KICKFLASHER_SDK_DIR`.
 | `src/kickflasher_tft.h` | 320x240 RGB565 TFT helpers |
 | `src/kickflasher_rings.h` | The light at each footswitch, one RGB color per side |
 | `sdk.mk` | Adds the three `src/*.cpp` files and include paths |
-| `firmware/` | Stock Drive, Tremolo, Ducker, Delay, Reverb, and Freeze image |
+| `firmware/` | Stock Drive, Tremolo, Delay, Reverb, Ducker, and Freeze image |
 | `examples/Blink` | Rings |
 | `examples/Controls` | Knobs, buttons, footswitches, TFT, rings |
 | `examples/Passthrough` | Stereo audio, knob 1 as level, TFT |
@@ -98,7 +98,7 @@ Keep `include $(KICKFLASHER_SDK_DIR)/sdk.mk` before libDaisy's core Makefile.
 Use one global `Kickflasher hw`. Documented startup from `README.md`:
 
 1. `hw.Init()` — Seed, knobs, buttons, footswitches, TFT, rings, USB MIDI
-2. `hw.StartAdc()` before reading knobs
+2. `hw.StartAdc()` before reading IN 3
 3. `hw.StartAudio(callback)` for audio
 4. Main loop: `hw.ProcessAllControls()` about once per millisecond, then control reads
 5. Draw with `hw.display`, then `hw.display.Update()` or `UpdateRect()`
@@ -106,12 +106,11 @@ Use one global `Kickflasher hw`. Documented startup from `README.md`:
 7. `hw.midi.Listen()` when using USB MIDI
 
 Keep `display.Update()`, `UpdateRect()`, and `UpdateLeds()` out of the audio
-callback. Knob filters are initialized at the audio callback rate, so
-`ProcessAnalogControls()` may also run there.
+callback. `ProcessAnalogControls()` may run in either, but only in one of them.
 
 Public members and methods that exist on `Kickflasher`:
 
-- Knobs: `hw.knob1` … `hw.knob4`, `hw.knobs[]`, `hw.GetKnobValue(k)`, `Value()` after processing
+- Knobs: `hw.knob1` … `hw.knob4`, `hw.knobs[]`, `hw.GetKnobValue(k)`, `Value()` (0..1), `SetValue(v)` and `Delta()` after processing. They are encoders without end stops: add `Delta()` to the current value when a knob works on several
 - Buttons: `hw.button1` … `hw.button4`, `hw.buttons[]`
 - Footswitches: `hw.footswitch1`, `hw.footswitch2`, `hw.footswitches[]`
 - Switch reads used in examples and stock firmware: `Pressed()`, `RisingEdge()`. libDaisy `Switch` also has `FallingEdge()` and `TimeHeldMs()`
@@ -186,10 +185,11 @@ Native core (ELF or BIN, any `APP_TYPE`):
 ```
 emu/kf_emu_native --elf path/to/build/MyFirmware.elf --ppm /tmp/kf.ppm
 emu/kf_emu_native --bin path/to/build/MyFirmware.bin --ppm /tmp/kf.ppm
-emu/kf_emu_native --elf path/to/build/MyFirmware.elf --tone 220 --wav-out /tmp/kf.wav --knob 1 0.5
+emu/kf_emu_native --elf path/to/build/MyFirmware.elf --tone 220 --wav-out /tmp/kf.wav --knob 1 40
 ```
 
-`--knob`, `--button`, and `--footswitch` take 1-based indices. `--wav-in`
+`--knob`, `--button`, and `--footswitch` take 1-based indices. A knob turns by
+counts, 96 to a turn. `--wav-in`
 accepts 16-bit PCM WAV.
 
 Python oracle (32-bit ELF only):

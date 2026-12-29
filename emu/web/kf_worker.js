@@ -1,6 +1,6 @@
 /* Runs the Kickflasher WASM core off the page thread. */
 
-import createKfModule from "./kf_emu.js?v=boot27";
+import createKfModule from "./kf_emu.js?v=boot29";
 
 const FRAMES = 48;
 const BLOCK = FRAMES * 2;
@@ -265,7 +265,7 @@ async function boot(bytes) {
   midiQueue = [];
   if (!Module) {
     Module = await createKfModule({
-      locateFile: (path) => new URL(path + "?v=boot27", import.meta.url).href,
+      locateFile: (path) => new URL(path + "?v=boot29", import.meta.url).href,
     });
   }
   if (machine) {
@@ -383,7 +383,7 @@ self.onmessage = async (event) => {
       }
       await boot(new Uint8Array(msg.bytes));
     } else if (msg.type === "knob" && machine) {
-      Module._kf_set_knob(machine, msg.index, msg.value);
+      Module._kf_turn_knob(machine, msg.index, msg.counts);
     } else if (msg.type === "button" && machine) {
       Module._kf_set_button(machine, msg.index, msg.pressed ? 1 : 0);
     } else if (msg.type === "footswitch" && machine) {

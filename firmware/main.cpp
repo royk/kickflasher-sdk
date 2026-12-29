@@ -1,4 +1,4 @@
-// Stock Kickflasher firmware: Drive, Tremolo, Ducker, Delay, Reverb and Freeze.
+// Stock Kickflasher firmware: Drive, Tremolo, Delay, Reverb, Ducker and Freeze.
 // The Options screen decides whether they form a chain or only the one on the screen sounds.
 // Knobs edit the four parameters on the current screen.
 // Left two buttons change effect. Right two buttons change screen.
@@ -34,9 +34,9 @@ enum EffectId
 {
     EFFECT_DRIVE,
     EFFECT_TREMOLO,
-    EFFECT_DUCKER,
     EFFECT_DELAY,
     EFFECT_REVERB,
+    EFFECT_DUCKER, // here, so that it turns down the repeats and the reverb, too
     EFFECT_FREEZE,
     EFFECT_LAST,
     SCREEN_OPTIONS = EFFECT_LAST, // comes after the effects
@@ -56,8 +56,6 @@ enum
     kScreenCount     = 2
 };
 
-static constexpr float kCatchWindow = 0.03f;
-static constexpr float kKnobMoved   = 0.01f;
 static constexpr float kTapHoldMs   = 800.f;
 static constexpr float kFadeSeconds = 0.01f; // for switching an effect on or off
 static constexpr size_t kMaxBlock   = 48;
@@ -95,15 +93,6 @@ static Effect effects[EFFECT_LAST] = {
       {"STEREO", 0.00f},
       {"SMOOTH", 0.20f},
       {"PULSE", 0.50f}}},
-    {"DUCKER",
-     {{duck::kParams[0].name, duck::kParams[0].value},
-      {duck::kParams[1].name, duck::kParams[1].value},
-      {duck::kParams[2].name, duck::kParams[2].value},
-      {duck::kParams[3].name, duck::kParams[3].value},
-      {duck::kParams[4].name, duck::kParams[4].value},
-      {duck::kParams[5].name, duck::kParams[5].value},
-      {duck::kParams[6].name, duck::kParams[6].value},
-      {duck::kParams[7].name, duck::kParams[7].value}}},
     {"DELAY",
      {{fx::Delay::kParams[0].name, fx::Delay::kParams[0].value},
       {fx::Delay::kParams[1].name, fx::Delay::kParams[1].value},
@@ -122,6 +111,15 @@ static Effect effects[EFFECT_LAST] = {
       {fx::Reverb::kParams[5].name, fx::Reverb::kParams[5].value},
       {fx::Reverb::kParams[6].name, fx::Reverb::kParams[6].value},
       {fx::Reverb::kParams[7].name, fx::Reverb::kParams[7].value}}},
+    {"DUCKER",
+     {{duck::kParams[0].name, duck::kParams[0].value},
+      {duck::kParams[1].name, duck::kParams[1].value},
+      {duck::kParams[2].name, duck::kParams[2].value},
+      {duck::kParams[3].name, duck::kParams[3].value},
+      {duck::kParams[4].name, duck::kParams[4].value},
+      {duck::kParams[5].name, duck::kParams[5].value},
+      {duck::kParams[6].name, duck::kParams[6].value},
+      {duck::kParams[7].name, duck::kParams[7].value}}},
     {"FREEZE",
      {{"AMOUNT", 0.50f},
       {"BLEND", 1.00f},
@@ -129,7 +127,7 @@ static Effect effects[EFFECT_LAST] = {
       {"HP", 0.00f},
       {"FREEZE", 2.f / 3.f}, // 4 bars
       {"FADE IN", 0.00f},
-      {"FADE OUT", 0.00f},
+      {"FADE OUT", 1.f / 3.f},
       {"TEMPO", 0.50f}}},
 };
 // The parameters of the freeze engine, in the order above.
@@ -151,9 +149,6 @@ static volatile int routing = ROUTING_INDIVIDUAL;
 static bool bypass       = false;               // individual effects
 static bool effect_on[EFFECT_FREEZE] = {true};  // effects in series
 static float faded_in[EFFECT_LAST] = {1.f};     // how much of each is heard now
-static bool caught[Kickflasher::KNOB_LAST];
-static float last_knob[Kickflasher::KNOB_LAST];
-static float knob_at_change[Kickflasher::KNOB_LAST];
 
 static Overdrive drive_l, drive_r;
 static OnePole   hp_l, hp_r, tone_l, tone_r;
@@ -216,15 +211,6 @@ static float ExpMap(float x, float lo, float hi)
 static float Lerpf(float a, float b, float t)
 {
     return a + (b - a) * t;
-}
-
-static void UncatchKnobs()
-{
-    for(int i = 0; i < Kickflasher::KNOB_LAST; i++)
-    {
-        caught[i]         = false;
-        knob_at_change[i] = last_knob[i];
-    }
 }
 
 static bool FreezeInUse()
@@ -390,22 +376,17 @@ static void HandleControls()
     {
         effect_index = (effect_index + SCREEN_LAST - 1) % SCREEN_LAST;
         screen_index = 0;
-        UncatchKnobs();
     }
     if(hw.button2.RisingEdge())
     {
         effect_index = (effect_index + 1) % SCREEN_LAST;
         screen_index = 0;
-        UncatchKnobs();
     }
     const int turn = (hw.button4.RisingEdge() ? 1 : 0) - (hw.button3.RisingEdge() ? 1 : 0);
     if(turn != 0 && effect_index == SCREEN_OPTIONS)
         routing = turn > 0 ? ROUTING_SERIES : ROUTING_INDIVIDUAL;
     else if(turn != 0)
-    {
         screen_index = (screen_index + kScreenCount + turn) % kScreenCount;
-        UncatchKnobs();
-    }
     // The Options screen leaves the sound as it was.
     if(effect_index != SCREEN_OPTIONS)
         focus_effect = effect_index;
@@ -419,34 +400,16 @@ static void HandleControls()
 
     for(int i = 0; i < Kickflasher::KNOB_LAST; i++)
     {
-        float knob  = hw.GetKnobValue(static_cast<Kickflasher::Knob>(i));
-        if(effect_index == SCREEN_OPTIONS)
-        {
-            last_knob[i] = knob;
+        const float turned = hw.knobs[i]->Delta();
+        if(turned == 0.f || effect_index == SCREEN_OPTIONS)
             continue;
-        }
-        Param& slot = ScreenParam(i);
-        if(&slot == &effects[EFFECT_FREEZE].param[kTempoParam] && bar_clock.synced())
-        {
-            caught[i]    = false;
-            last_knob[i] = knob;
+        Param&     slot     = ScreenParam(i);
+        const bool is_tempo = &slot == &effects[EFFECT_FREEZE].param[kTempoParam];
+        if(is_tempo && bar_clock.synced())
             continue;
-        }
-        // Lengths and tempo must not change until somebody turns the knob.
-        const bool untouched = effect_index == EFFECT_FREEZE && !caught[i]
-                               && fabsf(knob - knob_at_change[i]) < kKnobMoved;
-        // Take over when the knob comes near the stored value or jumps past it.
-        if(!untouched
-           && (fabsf(knob - slot.value) <= kCatchWindow
-               || (knob - slot.value) * (last_knob[i] - slot.value) < 0.f))
-            caught[i] = true;
-        if(caught[i])
-        {
-            slot.value = knob;
-            if(&slot == &effects[EFFECT_FREEZE].param[kTempoParam])
-                bar_clock.setFromKnob(knob);
-        }
-        last_knob[i] = knob;
+        slot.value = Clampf(slot.value + turned, 0.f, 1.f);
+        if(is_tempo)
+            bar_clock.setFromKnob(slot.value);
     }
 
     PublishParams();
@@ -547,14 +510,10 @@ static void HandleMidi()
         else if(event.type == SystemCommon && event.sc_type == SongPositionPointer)
             bar_clock.midiPosition(event.AsSongPositionPointer().position);
     }
-    // The Tempo knob takes over from the last tempo when the clock has gone.
-    static bool synced = false;
+    // The Tempo knob goes on from here when the clock has gone.
     if(bar_clock.synced())
         effects[EFFECT_FREEZE].param[kTempoParam].value
             = Clampf(BarClock::valueOf(bar_clock.bpm()), 0.f, 1.f);
-    else if(synced)
-        UncatchKnobs();
-    synced = bar_clock.synced();
 }
 
 static void ProcessFreeze(float* const* io, size_t size)
@@ -578,10 +537,7 @@ static void ProcessFreeze(float* const* io, size_t size)
 
     sl::ProcessContext time;
     if(bar_clock.advance(size, time))
-    {
         effects[EFFECT_FREEZE].param[kTempoParam].value = BarClock::valueOf(bar_clock.bpm());
-        UncatchKnobs();
-    }
     freeze.process(wet, wet, size, time);
     if(!in_use)
         return;
@@ -613,7 +569,7 @@ void AudioCallback(AudioHandle::InputBuffer  in,
 
 static void FormatFreezeParam(int index, float value, char* text, size_t size)
 {
-    static const char* const kFades[] = {"1 BEAT", "4 BARS", "8 BARS"};
+    static const char* const kFades[] = {"1 BEAT", "1 BAR", "4 BARS", "8 BARS"};
     if(index == kTempoParam)
     {
         if(bar_clock.synced())
@@ -670,8 +626,7 @@ static void DrawFreeze(float dt)
         if(!slot.name)
             continue;
         panel.knobs.value[i]  = slot.value;
-        panel.knobs.knob[i]   = last_knob[i];
-        panel.knobs.caught[i] = caught[i];
+        panel.knobs.locked[i] = index == kTempoParam && bar_clock.synced();
         FormatFreezeParam(index, slot.value, panel.text[i], sizeof(panel.text[i]));
     }
     panel.dryIn      = dry_in;
@@ -697,9 +652,7 @@ static void DrawDucker(float dt)
     panel.bypass = !EffectOn(EFFECT_DUCKER);
     for(int i = 0; i < Kickflasher::KNOB_LAST; i++)
     {
-        panel.value[i]  = effects[EFFECT_DUCKER].param[panel.screen * 4 + i].value;
-        panel.knob[i]   = last_knob[i];
-        panel.caught[i] = caught[i];
+        panel.value[i] = effects[EFFECT_DUCKER].param[panel.screen * 4 + i].value;
     }
     press_scene.update(dt, ducker, panel,
                        duck::thresholdDb(effects[EFFECT_DUCKER].param[duck::kThresh].value));
@@ -715,7 +668,7 @@ static void DrawOptions()
     static const char* const kText[ROUTING_LAST][2]
         = {{"Only the effect on the screen sounds.", "Moving to another one replaces it."},
            {"Effects stay on when you move to another.", "The sound goes through them in this order:"}};
-    static const char* const kShort[EFFECT_LAST] = {"DRIVE", "TREM", "DUCK", "DELAY", "REVERB", "FREEZE"};
+    static const char* const kShort[EFFECT_LAST] = {"DRIVE", "TREM", "DELAY", "REVERB", "DUCK", "FREEZE"};
     const int  now    = routing;
     const bool series = now == ROUTING_SERIES;
 
@@ -782,11 +735,10 @@ static void DrawUi(float dt)
         Param& slot = effects[effect].param[page * 4 + i];
         int    x    = 12 + i * 76;
         int    bar  = static_cast<int>(slot.value * 80.f + 0.5f); // fills the frame but for its margin
-        Color565 color = caught[i] ? kCyan : kDim;
 
         hw.display.WriteString(x, 64, slot.name, Font_7x10, kFg, kBg);
         hw.display.DrawRect(x, 84, 64, 88, kDim, false);
-        hw.display.DrawRect(x + 4, 168 - bar, 56, bar, color, true);
+        hw.display.DrawRect(x + 4, 168 - bar, 56, bar, kCyan, true);
 
         if(effect == EFFECT_DELAY)
             fx::Delay::format(page * 4 + i, slot.value, effects[effect].param[fx::Delay::kSync].value, line, sizeof(line));
@@ -794,10 +746,7 @@ static void DrawUi(float dt)
             fx::Reverb::format(page * 4 + i, slot.value, line, sizeof(line));
         else
             snprintf(line, sizeof(line), "%d", static_cast<int>(slot.value * 100.f + 0.5f));
-        hw.display.WriteString(x, 180, line, Font_7x10, color, kBg);
-
-        if(!caught[i])
-            hw.display.WriteString(x, 196, "CATCH", Font_6x8, kAmber, kBg);
+        hw.display.WriteString(x, 180, line, Font_7x10, kCyan, kBg);
     }
 
     hw.display.Update();
@@ -850,7 +799,7 @@ static void DrawRings()
     if(EffectOn(effect))
     {
         static const ui::Rgb kColors[EFFECT_FREEZE]
-            = {{180, 70, 10}, {10, 140, 160}, {}, {110, 40, 170}, {30, 150, 50}};
+            = {{180, 70, 10}, {10, 140, 160}, {110, 40, 170}, {30, 150, 50}, {}};
         if(effect == EFFECT_DUCKER)
         {
             // Level of IN 3, and gain reduction. Brightest at 24 dB.
@@ -930,14 +879,6 @@ int main(void)
     bar_clock.init(sample_rate);
     freeze.init(sample_rate, hw.AudioBlockSize(), freeze_memory, kFreezeFloats);
 
-    // Read the knobs once first. Otherwise they seem to turn up from zero and
-    // catch every value they pass.
-    hw.DelayMs(5);
-    hw.ProcessAnalogControls();
-    for(int i = 0; i < Kickflasher::KNOB_LAST; i++)
-        last_knob[i] = hw.GetKnobValue(static_cast<Kickflasher::Knob>(i));
-
-    UncatchKnobs();
     PublishParams();
 
     hw.StartAudio(AudioCallback);

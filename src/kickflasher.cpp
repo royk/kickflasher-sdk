@@ -44,6 +44,9 @@ float RingSample(size_t index)
 }
 }
 
+// The board whose knobs the system tick reads.
+Kickflasher* volatile polled_board = nullptr;
+
 Kickflasher* Kickflasher::active_ = nullptr;
 daisy::AudioHandle::AudioCallback Kickflasher::user_cb_ = nullptr;
 daisy::AudioHandle::InterleavingAudioCallback Kickflasher::user_icb_ = nullptr;
@@ -71,8 +74,6 @@ void Kickflasher::DelayMs(size_t del)
 
 void Kickflasher::SetHidUpdateRates()
 {
-    for(int i = 0; i < KNOB_LAST; i++)
-        knobs[i]->SetSampleRate(AudioCallbackRate());
     sidechain.SetSampleRate(AudioCallbackRate());
 }
 
@@ -193,8 +194,7 @@ void Kickflasher::CaptureSidechain(size_t size)
 }
 
 /** Sample IN 3 on ADC3, triggered by TIM15 at the audio rate, into a circular
-    DMA buffer. ADC1 scans the knobs with heavy oversampling, which refreshes
-    each channel only about 4500 times a second. libDaisy uses none of ADC3,
+    DMA buffer. ADC1 oversamples too heavily for audio. libDaisy uses none of ADC3,
     TIM15, and DMA2 stream 7. */
 bool Kickflasher::StartSidechainAdc()
 {
@@ -343,14 +343,12 @@ void Kickflasher::StopAdc()
 
 void Kickflasher::ProcessAnalogControls()
 {
-    knob1.Process();
-    knob2.Process();
-    knob3.Process();
-    knob4.Process();
+    for(Knob* knob : knobs)
+        knob->Process();
     sidechain.Process();
 }
 
-float Kickflasher::GetKnobValue(Knob k)
+float Kickflasher::GetKnobValue(KnobIndex k)
 {
     size_t idx = k < KNOB_LAST ? k : KNOB_1;
     return knobs[idx]->Value();
@@ -452,23 +450,21 @@ void Kickflasher::InitFootswitches()
 
 void Kickflasher::InitKnobs()
 {
-    AdcChannelConfig adc_init[KNOB_LAST + 1];
-    adc_init[KNOB_1].InitSingle(pin_knob_1);
-    adc_init[KNOB_2].InitSingle(pin_knob_2);
-    adc_init[KNOB_3].InitSingle(pin_knob_3);
-    adc_init[KNOB_4].InitSingle(pin_knob_4);
-    adc_init[KNOB_LAST].InitSingle(pin_sidechain);
+    AdcChannelConfig adc_init;
+    adc_init.InitSingle(pin_sidechain);
+    seed.adc.Init(&adc_init, 1);
+    sidechain.Init(seed.adc.GetPtr(0), seed.AudioCallbackRate());
 
-    seed.adc.Init(adc_init, KNOB_LAST + 1);
+    knob1.Init(pin_knob_1a, pin_knob_1b);
+    knob2.Init(pin_knob_2a, pin_knob_2b);
+    knob3.Init(pin_knob_3a, pin_knob_3b);
+    knob4.Init(pin_knob_4a, pin_knob_4b);
 
     knobs[KNOB_1] = &knob1;
     knobs[KNOB_2] = &knob2;
     knobs[KNOB_3] = &knob3;
     knobs[KNOB_4] = &knob4;
-
-    for(int i = 0; i < KNOB_LAST; i++)
-        knobs[i]->Init(seed.adc.GetPtr(i), seed.AudioCallbackRate());
-    sidechain.Init(seed.adc.GetPtr(KNOB_LAST), seed.AudioCallbackRate());
+    polled_board  = this;
 }
 
 void Kickflasher::InitDisplay()
@@ -493,3 +489,11 @@ void Kickflasher::InitMidi()
 }
 
 } // namespace kickflasher
+
+// The HAL calls this every millisecond.
+extern "C" void HAL_SYSTICK_Callback(void)
+{
+    if(kickflasher::polled_board)
+        for(kickflasher::Knob* knob : kickflasher::polled_board->knobs)
+            knob->Poll();
+}

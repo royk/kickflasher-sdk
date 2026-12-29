@@ -28,7 +28,7 @@ constexpr float kFreezeSeamMs = 10.0f;
 constexpr float kFreezeMinDecayDb = 6.0f;
 // Freeze readiness restarts on a tempo change of more than this (host tempo may wobble slightly).
 constexpr double kFreezeTempoChangeBpm = 1.0;
-// Released freeze tail, Dancefloor: gone (exponentially, to kFreezeSilence) within one beat.
+// Released freeze tail, Dancefloor: an equal-power fade over one beat.
 constexpr double kDanceTailBars = 0.25;
 constexpr float kFreezeSilence = 1e-4f;  // -80 dB: a tail is dropped below this gain
 

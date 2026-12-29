@@ -26,7 +26,8 @@ void kf_destroy(KfMachine *m);
 int kf_load(KfMachine *m, const uint8_t *data, size_t len);
 int kf_load_file(KfMachine *m, const char *path);
 
-void kf_set_knob(KfMachine *m, int index, float value);
+/* Knobs are endless. 96 counts are one turn, clockwise > 0. */
+void kf_turn_knob(KfMachine *m, int index, int counts);
 void kf_set_button(KfMachine *m, int index, int pressed);
 void kf_set_footswitch(KfMachine *m, int index, int pressed);
 void kf_set_sidechain(KfMachine *m, const float *samples, int frames);

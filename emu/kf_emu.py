@@ -172,7 +172,7 @@ IRQ_DMA1_STREAM1 = 16 + 12
 TFT_W = 320
 TFT_H = 240
 FB_ADDR = 0xC0000000
-EFFECT_INDEX_ADDR = 0x24004cf0
+EFFECT_INDEX_ADDR = 0x24004cb4
 
 # Vector table of each kind of image: internal flash, BOOT_SRAM, BOOT_QSPI.
 # The Daisy bootloader starts the last two and leaves its version in backup SRAM.
@@ -293,7 +293,6 @@ class KickflasherMachine:
         self.audio_peak = 0
         self.spi_bytes = {SPI1_BASE: 0, SPI3_BASE: 0}
         self.tft_commands = []
-        self.knobs = [0.35, 0.70, 1.00, 0.80]
         self.buttons = [False, False, False, False]
         self.feet = [False, False]
         self.in_exception = False
@@ -780,13 +779,8 @@ class KickflasherMachine:
         buffer = self._dma_memory(2)
         if not buffer:
             return
-        samples = []
-        for knob in self.knobs:
-            samples.append(int(max(0.0, min(1.0, knob)) * 65535) & 0xFFFF)
-        # Fifth channel is IN 3. Mid-scale is silence until a host feeds it.
-        samples.append(32768)
-        blob = b"".join(struct.pack("<H", s) for s in samples)
-        self.mu.mem_write(buffer, blob)
+        # Only IN 3. Mid-scale is silence until a host feeds it.
+        self.mu.mem_write(buffer, struct.pack("<H", 32767))
 
     def _audio_block_words(self) -> int:
         # 48 frames * 2 channels.
