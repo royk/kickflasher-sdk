@@ -1,12 +1,10 @@
 // Knobs and footswitches from examples/HothouseController, over Web MIDI.
 const KNOB_CC = 16;
 const FOOT_CC = 80;
-const KNOB_COUNTS = 240; // from one end to the other. A slow turn of the emulated knob needs as many
 
 /**
- * handlers: { knob(index, counts), foot(index, pressed), connection(connected) }.
- * Its knobs have ends and those of the pedal do not, so only their movement counts. Arriving
- * at an end takes the value all the way, or part of the range could be out of reach.
+ * handlers: { knob(index, from, to), foot(index, pressed), connection(connected) }.
+ * Its knobs have ends, at 0 and 1, and those of the pedal do not.
  * Returns { leds(left, right) }, which takes 0..1.
  */
 export async function connectHothouse(handlers) {
@@ -40,8 +38,7 @@ export async function connectHothouse(handlers) {
         const from = knobs[index];
         knobs[index] = position;
         if (from === undefined) return; // just connected
-        const atEnd = position === 0 || position === 1;
-        handlers.knob(index, atEnd ? (position ? KNOB_COUNTS : -KNOB_COUNTS) : (position - from) * KNOB_COUNTS);
+        handlers.knob(index, from, position);
       }
     }
   };

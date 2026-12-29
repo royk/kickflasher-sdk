@@ -172,7 +172,7 @@ IRQ_DMA1_STREAM1 = 16 + 12
 TFT_W = 320
 TFT_H = 240
 FB_ADDR = 0xC0000000
-EFFECT_INDEX_ADDR = 0x24004cd4
+EFFECT_INDEX_ADDR = 0x24004cf4
 
 # Vector table of each kind of image: internal flash, BOOT_SRAM, BOOT_QSPI.
 # The Daisy bootloader starts the last two and leaves its version in backup SRAM.
@@ -181,7 +181,6 @@ BOOT_VERSION_ADDR = 0x38800008
 BOOT_VERSION = 3  # BootInfo::Version::v6_1
 
 # Seed pin map used by the Kickflasher SDK.
-PIN_BUTTONS = [(1, 12), (2, 11), (2, 9), (2, 8)]  # D0 D1 D3 D4
 PIN_FEET = [(3, 2), (1, 6)]  # D5 D13
 PIN_TFT_CS = (6, 10)  # D7 PG10
 PIN_TFT_DC = (1, 7)  # D14 PB7
@@ -293,7 +292,6 @@ class KickflasherMachine:
         self.audio_peak = 0
         self.spi_bytes = {SPI1_BASE: 0, SPI3_BASE: 0}
         self.tft_commands = []
-        self.buttons = [False, False, False, False]
         self.feet = [False, False]
         self.in_exception = False
         self.pending_exc_return = False
@@ -574,9 +572,6 @@ class KickflasherMachine:
     def _pin_level(self, port: int, pin: int) -> int:
         if (port, pin) == PIN_SEED3:
             return 0
-        for i, loc in enumerate(PIN_BUTTONS):
-            if loc == (port, pin):
-                return 0 if self.buttons[i] else 1
         for i, loc in enumerate(PIN_FEET):
             if loc == (port, pin):
                 return 0 if self.feet[i] else 1

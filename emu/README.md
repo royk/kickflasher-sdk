@@ -60,7 +60,7 @@ New instruction support needs a line in `kf_insn_cases.h`.
 
 The script then rebuilds the native core, boots stock firmware, and checks the
 settled Drive screen hash `a91cf62b`, a 220 Hz tone, Next FX to Tremolo, knob
-turns to both ends, the Ducker with a key on IN 3, a one-bar freeze, the Freeze screen, the Delay
+turns to both ends and clicks, the Ducker with a key on IN 3, a one-bar freeze, the Freeze screen, the Delay
 and Reverb individually and in series, and the update shortcut. It does the
 same with the `.bin`, and boots the Wasm JIT runner when Node is present.
 
@@ -88,7 +88,7 @@ emu/.venv/bin/python emu/compare.py
 and checks audio callback count, framebuffer occupancy, `effect_index`, and
 SPI1 byte count.
 
-`--knob n counts`, `--button n`, and `--footswitch n` use 1-based indices.
+`--knob n counts`, `--press-knob n`, `--button n`, and `--footswitch n` use 1-based indices.
 Switches are held from before boot. Knobs turn after it: 96 counts are one turn,
 and a negative number turns counterclockwise. `--tone hz`, `--wav-in file`, and
 `--wav-out file` feed host audio. `--sidechain hz` feeds IN 3.
@@ -191,8 +191,10 @@ through the page.
 3. Connect it over the Daisy's USB port and click **Connect Hothouse**, in Chrome.
 
 Knobs 1-4 and both footswitches do what they do on the pedal, but these knobs have ends.
-Their movement turns the endless knobs of the pedal, and turning one all the way takes the
-value all the way. If a knob is already at its end, turn it back first. The footswitches and the two LEDs follow the
+On stock firmware, a value always moves the way its knob does and never jumps. After a
+change of screen, the value moves faster or slower than the knob, so that both reach the
+end together. If a knob is already at its end, turn it back first. For a click, use the
+knob on the page. The footswitches and the two LEDs follow the
 rings. The buttons stay on the page. To flash it again, hold the left footswitch while
 connecting power.
 

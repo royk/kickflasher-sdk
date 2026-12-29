@@ -16,7 +16,7 @@ schematic freezes the wiring. Details live in [docs/pinout.md](docs/pinout.md).
 - 2 in / 2 out on the Seed codec, plus IN 3 sidechain on ADC A5
 - USB-C for MIDI and flashing
 - MIDI IN and MIDI OUT jacks (MIDI OUT is not used yet)
-- 4 endless knobs (rotary encoders), 4 buttons, 2 footswitches
+- 4 endless knobs (rotary encoders) that can be pressed, 4 buttons, 2 footswitches
 - 2" IPS TFT (assumed ST7789, 320x240 landscape)
 - An RGB LED ring at each footswitch, one color at a time per ring
 
@@ -236,7 +236,9 @@ static void AudioCallback(AudioHandle::InputBuffer in, AudioHandle::OutputBuffer
 
 The knobs are rotary encoders without end stops. `hw.knob1.Value()` is a value from 0 to 1
 that the knob moves, and `SetValue()` sets where it starts. If one knob works on several
-values, add `hw.knob1.Delta()` to the current one instead. The board class reads the knobs
+values, add `hw.knob1.Delta()` to the current one instead. A knob is a button, too:
+`Clicked()` is true once when it is let go without having been turned, and `Pressed()`,
+`RisingEdge()`, `FallingEdge()` and `TimeHeldMs()` work as on the buttons. The board class reads the knobs
 in `HAL_SYSTICK_Callback()`, so firmware cannot define that function itself.
 
 The class follows Daisy Pod:

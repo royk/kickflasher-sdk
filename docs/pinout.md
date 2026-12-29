@@ -8,7 +8,7 @@ schematic replaces the guesses.
 ## Hardware the map has to cover
 
 - Daisy Seed 3 (STM32H750, USB-C, 64 MB SDRAM)
-- 4 endless knobs (rotary encoders)
+- 4 endless knobs (rotary encoders) that can be pressed
 - 4 tactile buttons
 - 2 momentary footswitches
 - 2 RGB LED rings, one color at a time per ring
@@ -27,10 +27,7 @@ schematic replaces the guesses.
 | Knob 3 A / B | D23 / D2 | GPIO. Uses up the DAC pins, with D22 |
 | Knob 4 A / B | D26 / D27 | GPIO |
 | IN 3 sidechain | D20 / A5 | Extra ADC. The Seed codec is stereo. ADC3 samples it at the audio rate, using TIM15 and DMA2 stream 7 |
-| Button 1 | D0 | GPIO, active low, internal pull-up |
-| Button 2 | D1 | GPIO |
-| Button 3 | D3 | GPIO |
-| Button 4 | D4 | GPIO |
+| Switches: load / clock / data | D0 / D1 / D3 | GPIO, to a 74HC165 that reads the buttons and the knob switches |
 | Footswitch 1 | D5 | GPIO |
 | Footswitch 2 | D13 | GPIO |
 | TFT CS | D7 | SPI1 NSS |
@@ -42,7 +39,8 @@ schematic replaces the guesses.
 | Left ring R / G / B | D19 / D18 / D17 | PWM, TIM3 channels 1, 2 and 4 |
 | Right ring R / G / B | D25 / D24 / D28 | PWM, TIM5 channels 1, 2 and 3 |
 | MIDI IN / OUT | D11 / D12 | UART4 RX / TX. MIDI IN needs an optocoupler. MIDI OUT is not used yet |
-| USB HS | D29 / D30 | Left free. Nothing else is |
+| GPIO | D4 | Left free |
+| USB HS | D29 / D30 | Left free |
 
 ## Display
 
@@ -71,9 +69,16 @@ Buttons and footswitches are assumed to short to ground when pressed, matching
 Daisy Pod / Petal switches (`Switch` default: momentary, inverted, pull-up).
 
 The knobs are assumed to be smooth encoders (no detents) with 24 pulses per
-turn, or 96 counts. Set `kKnobCountsPerTurn` for others. The common pin goes to
-ground. Turned clockwise, A changes before B. If a knob works backwards, swap
+turn, or 96 counts, and a push switch: for example the Bourns PEC11R-4015F-S0024.
+It is rated for 60 RPM, so try fast turns on a real one. Set `kKnobCountsPerTurn`
+for others. The common pin goes to ground. Turned clockwise, A changes before B. If a knob works backwards, swap
 its pins in `kickflasher_pins.h`. The pins are read every millisecond, enough
 for about 10 turns per second. The internal pull-ups are weak, so add 10k to 3.3 V
 at the encoder if its wires are long, and 10 nF to ground on each output of a
-mechanical one. Their push switches, if any, are not connected: no pins are left.
+mechanical one.
+
+A 74HC165 on 3.3 V reads the buttons and the knobs' push switches, so eight
+switches take three pins. Buttons 1 to 4 go to inputs A to D and knobs 1 to 4 to
+E to H. Each input has a 10k pull-up to 3.3 V, and its switch shorts it to ground.
+SH/LD is the load pin and QH the data pin. CLK INH and SER go to ground. The
+footswitches keep pins of their own, so update mode does not depend on this chip.

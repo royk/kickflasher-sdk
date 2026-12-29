@@ -181,6 +181,10 @@
       border-radius: 50%;
       background: radial-gradient(circle at 35% 30%, #f7f8fa, #9aa1aa 62%, #5c636c);
     }
+    .knob.held .knob-dial {
+      transform: scale(0.95);
+      filter: brightness(0.8);
+    }
     .knob:focus-visible, .side-btn:focus-visible, .foot:focus-visible {
       outline: 2px solid var(--accent);
       outline-offset: 3px;
@@ -449,10 +453,10 @@
           </div>
         </div>
         <div id="status">Idle</div>
-        <p class="hint">Drag a knob up or down, or scroll over it: it turns without end, and faster turns take bigger steps. Tap a side button, click a footswitch to latch. Left footswitch is bypass on stock firmware. IN 1 and IN 2 feed the stereo codec. IN 3 is the sidechain jack. A share link stores the labels and the loaded firmware.</p>
+        <p class="hint">Drag a knob up or down, or scroll over it: it turns without end, and faster turns take bigger steps. Click it to press it, which returns the value to its default on stock firmware. Tap a side button, click a footswitch to latch. Left footswitch is bypass on stock firmware. IN 1 and IN 2 feed the stereo codec. IN 3 is the sidechain jack. A share link stores the labels and the loaded firmware.</p>
       </div>
     </div>
   </main>
-  <script type="module" src="./panel.js?v=boot29"></script>
+  <script type="module" src="./panel.js?v=boot31"></script>
 </body>
 </html>

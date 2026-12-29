@@ -40,7 +40,6 @@ const FB_ADDR = 0xc0000000;
 const EFFECT_INDEX_ADDR = 0x240007b8;
 const TFT_W = 320;
 const TFT_H = 240;
-const PIN_BUTTONS = [[1, 12], [2, 11], [2, 9], [2, 8]];
 const PIN_FEET = [[3, 2], [1, 6]];
 const PIN_SEED3 = [7, 6];
 const CORE_REGS = [
@@ -71,7 +70,6 @@ export class KfMachine {
     this.audioCallbacks = 0;
     this.spi1Bytes = 0;
     this.spi3Bytes = 0;
-    this.buttons = [false, false, false, false];
     this.feet = [false, false];
     this.inException = false;
     this.pendingExcReturn = false;
@@ -299,9 +297,6 @@ export class KfMachine {
 
   pinLevel(port, pin) {
     if (port === PIN_SEED3[0] && pin === PIN_SEED3[1]) return 0;
-    for (let i = 0; i < 4; i++) {
-      if (PIN_BUTTONS[i][0] === port && PIN_BUTTONS[i][1] === pin) return this.buttons[i] ? 0 : 1;
-    }
     for (let i = 0; i < 2; i++) {
       if (PIN_FEET[i][0] === port && PIN_FEET[i][1] === pin) return this.feet[i] ? 0 : 1;
     }

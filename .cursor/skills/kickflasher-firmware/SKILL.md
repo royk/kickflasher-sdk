@@ -110,7 +110,7 @@ callback. `ProcessAnalogControls()` may run in either, but only in one of them.
 
 Public members and methods that exist on `Kickflasher`:
 
-- Knobs: `hw.knob1` … `hw.knob4`, `hw.knobs[]`, `hw.GetKnobValue(k)`, `Value()` (0..1), `SetValue(v)` and `Delta()` after processing. They are encoders without end stops: add `Delta()` to the current value when a knob works on several
+- Knobs: `hw.knob1` … `hw.knob4`, `hw.knobs[]`, `hw.GetKnobValue(k)`, `Value()` (0..1), `SetValue(v)` and `Delta()` after processing. They are encoders without end stops: add `Delta()` to the current value when a knob works on several. `Clicked()`, `Pressed()`, `RisingEdge()`, `FallingEdge()` and `TimeHeldMs()` read the switch in the knob
 - Buttons: `hw.button1` … `hw.button4`, `hw.buttons[]`
 - Footswitches: `hw.footswitch1`, `hw.footswitch2`, `hw.footswitches[]`
 - Switch reads used in examples and stock firmware: `Pressed()`, `RisingEdge()`. libDaisy `Switch` also has `FallingEdge()` and `TimeHeldMs()`

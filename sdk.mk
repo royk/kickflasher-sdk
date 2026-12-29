@@ -9,6 +9,7 @@ CPP_SOURCES += \
 $(KICKFLASHER_SDK_DIR)/src/kickflasher.cpp \
 $(KICKFLASHER_SDK_DIR)/src/kickflasher_tft.cpp \
 $(KICKFLASHER_SDK_DIR)/src/kickflasher_knob.cpp \
+$(KICKFLASHER_SDK_DIR)/src/kickflasher_switches.cpp \
 $(KICKFLASHER_SDK_DIR)/src/kickflasher_rings.cpp \
 $(KICKFLASHER_SDK_DIR)/src/kickflasher_midi.cpp
 

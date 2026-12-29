@@ -1,4 +1,4 @@
-// Show knob, button, and footswitch state on the TFT and rings.
+// Show knob, button, and footswitch state on the TFT and rings. Clicking a knob centers it.
 #include <cstdio>
 #include "kickflasher.h"
 
@@ -28,6 +28,8 @@ int main(void)
 
         for(int i = 0; i < Kickflasher::KNOB_LAST; i++)
         {
+            if(hw.knobs[i]->Clicked())
+                hw.knobs[i]->SetValue(0.5f);
             float v = hw.GetKnobValue(static_cast<Kickflasher::KnobIndex>(i));
             int   w = static_cast<int>(v * 180.0f);
             int   y = 48 + i * 28;
@@ -39,11 +41,15 @@ int main(void)
 
         snprintf(line,
                  sizeof(line),
-                 "BTN %d%d%d%d   FS %d%d",
+                 "BTN %d%d%d%d   KNOB %d%d%d%d   FS %d%d",
                  hw.button1.Pressed(),
                  hw.button2.Pressed(),
                  hw.button3.Pressed(),
                  hw.button4.Pressed(),
+                 hw.knob1.Pressed(),
+                 hw.knob2.Pressed(),
+                 hw.knob3.Pressed(),
+                 hw.knob4.Pressed(),
                  hw.footswitch1.Pressed(),
                  hw.footswitch2.Pressed());
         hw.display.WriteString(12, 168, line, Font_7x10, kFg, kBg);

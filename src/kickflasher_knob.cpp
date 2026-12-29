@@ -12,6 +12,7 @@ constexpr float kSlowSpeed  = 0.8f; // turns per second. Above it, steps grow wi
 constexpr float kMaxGain    = 5.f;
 constexpr int   kStoppedMs  = 100;
 constexpr float kGlideMs    = 10.f; // spreads the steps, so that they are not heard
+constexpr float kPressSlack = 0.02f; // some five counts
 constexpr float kTotalScale = 65536.f;
 
 float Clamp01(float x)
@@ -75,8 +76,15 @@ void Knob::Poll()
 void Knob::Process()
 {
     const uint32_t total = total_;
-    pending_ += static_cast<float>(static_cast<int32_t>(total - taken_)) / kTotalScale;
-    taken_ = total;
+    const float    moved = static_cast<float>(static_cast<int32_t>(total - taken_)) / kTotalScale;
+    taken_               = total;
+    if(held_ && !turned_)
+    {
+        held_back_ += moved;
+        turned_ = held_back_ > kPressSlack || held_back_ < -kPressSlack;
+    }
+    else
+        pending_ += moved;
 
     const uint32_t now     = System::GetNow();
     const float    elapsed = static_cast<float>(now - processed_at_);
@@ -85,6 +93,18 @@ void Knob::Process()
     delta_ = nearly_done ? pending_ : pending_ * elapsed / (elapsed + kGlideMs);
     pending_ -= delta_;
     value_ = Clamp01(value_ + delta_);
+}
+
+void Knob::DebouncePress(bool down)
+{
+    press_.Debounce(down);
+    clicked_ = press_.FallingEdge() && !turned_;
+    held_    = press_.Touched() || press_.Pressed();
+    if(!held_)
+    {
+        turned_    = false;
+        held_back_ = 0.f;
+    }
 }
 
 void Knob::SetValue(float value)

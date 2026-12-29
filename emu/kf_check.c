@@ -245,8 +245,24 @@ static uint32_t turn_knobs(KfMachine *m, int counts)
     return pump_audio(m, abs(counts) + 150) == 0 ? fb_hash(m) : 0;
 }
 
+/* Press all knobs, turn them while they are down, and let go. */
+static uint32_t press_knobs(KfMachine *m, int counts)
+{
+    for (int k = 0; k < 4; k++)
+        kf_press_knob(m, k, 1);
+    int rc = pump_audio(m, 20);
+    for (int k = 0; k < 4; k++)
+        kf_turn_knob(m, k, counts);
+    rc |= pump_audio(m, abs(counts) + 30);
+    for (int k = 0; k < 4; k++)
+        kf_press_knob(m, k, 0);
+    rc |= pump_audio(m, 350); /* the values glide back, and the screen follows */
+    return rc == 0 ? fb_hash(m) : 0;
+}
+
 /* From wherever a value is, one small turn moves it. It stops at the ends, and
- * turning back from there works at once. */
+ * turning back from there works at once. A click returns it to its default, even if
+ * the knob moved a little, but not if it was turned. */
 static int check_knobs(KfMachine *m)
 {
     double t0 = now_sec();
@@ -256,7 +272,9 @@ static int check_knobs(KfMachine *m)
     uint32_t beyond = turn_knobs(m, 50);
     uint32_t back = turn_knobs(m, -6);
     uint32_t bottom = turn_knobs(m, -150);
-    if (!start || !nudged || !top || !beyond || !back || !bottom)
+    uint32_t clicked = press_knobs(m, 2);
+    uint32_t turned = press_knobs(m, -40);
+    if (!start || !nudged || !top || !beyond || !back || !bottom || !clicked || !turned)
         return fail("knobs", kf_stop_reason(m) ? kf_stop_reason(m) : "emulator froze");
     if (nudged == start)
         return fail("knobs", "a small turn changed nothing");
@@ -266,7 +284,11 @@ static int check_knobs(KfMachine *m)
         return fail("knobs", "values went past their end");
     if (back == top)
         return fail("knobs", "turning back from the end changed nothing");
-    printf("PASS knobs hash=%08x->%08x sec=%.3f\n", start, bottom, now_sec() - t0);
+    if (clicked != start)
+        return fail("knobs", "a click did not return the values to their defaults");
+    if (turned == start)
+        return fail("knobs", "turning a pressed knob changed nothing, or counted as a click");
+    printf("PASS knobs hash=%08x->%08x clicked=%08x sec=%.3f\n", start, bottom, clicked, now_sec() - t0);
     return 0;
 }
 

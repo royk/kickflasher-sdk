@@ -5,7 +5,8 @@
  * stock Freeze effect, which takes too long on the native emulator, and
  * --sync-check image makes it follow a MIDI clock. --effects-check image plays
  * the Delay and Reverb, individually and in series. --freeze-view-check image
- * compares what the Freeze screen shows with what a freeze plays.
+ * compares what the Freeze screen shows with what a freeze plays. --pots-check image
+ * turns a knob that has ends.
  */
 
 #include "kf_cpu.h"
@@ -306,6 +307,51 @@ static double freeze_now(KfInterp *m)
 
 /* The picture must show what a freeze would play. Individually, leaving the
  * Freeze screen resets both. In series both go on behind the other screens. */
+/* A knob with ends reaches both ends of a value from anywhere, slowly or at once,
+ * without jumps, also when another screen has other values. */
+static int pots_check(const char *image)
+{
+    clock_t started = clock();
+    KfInterp *m = kfi_create();
+    if (!m || kfi_load_file(m, image) != 0 || kfi_boot(m) != 0) {
+        printf("FAIL pots: boot failed\n");
+        return 1;
+    }
+    play(m, 0.f, 300);
+    float start = kfi_knob_value(m, 0), last = start, step = 0.f;
+    int found = 1;
+    for (int i = 0; i < 100; i++) { /* from 0.9 to 1 */
+        found &= kfi_move_pot(m, 0, 0.9f + i * 0.001f, i == 99 ? 1.f : 0.901f + i * 0.001f);
+        play(m, 0.f, 3);
+        float value = kfi_knob_value(m, 0);
+        if (value < last - 1e-4f)
+            found = 0; /* the wrong way */
+        step = fmaxf(step, value - last);
+        last = value;
+    }
+    play(m, 0.f, 100);
+    float top = kfi_knob_value(m, 0);
+    int moved = go_to(m, 1);
+    float other = kfi_knob_value(m, 0);
+    kfi_move_pot(m, 0, 1.f, 0.5f);
+    play(m, 0.f, 100);
+    float half = kfi_knob_value(m, 0);
+    kfi_move_pot(m, 0, 0.5f, 0.f);
+    play(m, 0.f, 100);
+    float bottom = kfi_knob_value(m, 0);
+    kfi_move_pot(m, 0, 0.f, 0.4f);
+    kfi_move_pot(m, 0, 0.4f, 1.f);
+    play(m, 0.f, 100);
+    float again = kfi_knob_value(m, 0);
+    int ok = found && moved && start > 0.f && start < 0.9f && step < 0.05f && top == 1.f && other > 0.f &&
+             other < 1.f && fabsf(half - other / 2) < 0.005f && bottom == 0.f && again == 1.f;
+    printf("%s pots moved=%d %.3f->%.3f step=%.3f | other screen %.3f->%.3f->%.3f->%.3f sec=%.3f\n",
+           ok ? "PASS" : "FAIL", moved, start, top, step, other, half, bottom, again,
+           (double)(clock() - started) / CLOCKS_PER_SEC);
+    kfi_destroy(m);
+    return ok ? 0 : 1;
+}
+
 static int freeze_view_check(const char *image)
 {
     clock_t started = clock();
@@ -429,6 +475,8 @@ int main(int argc, char **argv)
         return freeze_check(argc > 2 ? argv[2] : image);
     if (argc > 1 && strcmp(argv[1], "--freeze-view-check") == 0)
         return freeze_view_check(argc > 2 ? argv[2] : image);
+    if (argc > 1 && strcmp(argv[1], "--pots-check") == 0)
+        return pots_check(argc > 2 ? argv[2] : image);
     if (argc > 1 && strcmp(argv[1], "--sync-check") == 0)
         return sync_check(argc > 2 ? argv[2] : image);
     if (argc > 1 && strcmp(argv[1], "--effects-check") == 0)

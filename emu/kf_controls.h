@@ -1,6 +1,9 @@
-/* The knobs: rotary encoders on pairs of pins, as in docs/pinout.md. */
-#ifndef KF_ENCODER_H
-#define KF_ENCODER_H
+/* The knobs, which are rotary encoders on pairs of pins, and the shift register that
+ * reads the buttons and the switches in the knobs. As in docs/pinout.md. */
+#ifndef KF_CONTROLS_H
+#define KF_CONTROLS_H
+
+#include <stdint.h>
 
 #define KF_KNOBS 4
 
@@ -43,6 +46,34 @@ static inline void kf_encoders_tick(KfEncoder *knobs)
         int left = k->left * step;
         k->wait = left > 0 && left < 16 ? 16 / left : 1;
     }
+}
+
+/* A 74HC165. */
+typedef struct {
+    uint8_t down; /* bits 0-3 are the buttons and 4-7 the knobs */
+    uint8_t shift;
+    int clock;
+} KfSwitches;
+
+#define KF_SWITCHES_PORT 1  /* D0, load */
+#define KF_SWITCHES_LOAD 12
+#define KF_SWITCHES_CLOCK_PORT 2 /* D1 and D3 */
+#define KF_SWITCHES_CLOCK 11
+#define KF_SWITCHES_DATA 9
+
+static inline void kf_switches_set(KfSwitches *s, int bit, int pressed)
+{
+    s->down = (uint8_t)(pressed ? s->down | 1 << bit : s->down & ~(1 << bit));
+}
+
+/* After every change of its two input pins. */
+static inline void kf_switches_step(KfSwitches *s, int load, int clock)
+{
+    if (!load)
+        s->shift = (uint8_t)~s->down;
+    else if (clock && !s->clock)
+        s->shift = (uint8_t)(s->shift << 1 | 1);
+    s->clock = clock;
 }
 
 #endif

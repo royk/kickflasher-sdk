@@ -5,7 +5,7 @@
  */
 
 #include "kf_emu.h"
-#include "kf_encoder.h"
+#include "kf_controls.h"
 #include "kf_image.h"
 
 #include <math.h>
@@ -106,7 +106,7 @@ struct KfMachine {
     int spi1_bytes;
     int spi3_bytes;
     KfEncoder knobs[KF_KNOBS];
-    int buttons[4];
+    KfSwitches switches;
     int feet[2];
     float host_in3[KF_AUDIO_FRAMES];
     uint8_t midi[MIDI_QUEUE]; /* bytes waiting in UART4 */
@@ -134,7 +134,6 @@ static const int CORE_REGS[] = {
     UC_ARM_REG_XPSR, UC_ARM_REG_FPSCR,
 };
 
-static const int PIN_BUTTONS[4][2] = {{1, 12}, {2, 11}, {2, 9}, {2, 8}};
 static const int PIN_FEET[2][2] = {{3, 2}, {1, 6}};
 static const int PIN_TFT_CS[2] = {6, 10};
 static const int PIN_TFT_DC[2] = {1, 7};
@@ -311,10 +310,8 @@ static int pin_level(KfMachine *m, int port, int pin)
 {
     if (port == PIN_SEED3[0] && pin == PIN_SEED3[1])
         return 0;
-    for (int i = 0; i < 4; i++) {
-        if (PIN_BUTTONS[i][0] == port && PIN_BUTTONS[i][1] == pin)
-            return m->buttons[i] ? 0 : 1;
-    }
+    if (port == KF_SWITCHES_CLOCK_PORT && pin == KF_SWITCHES_DATA)
+        return m->switches.shift >> 7;
     for (int i = 0; i < 2; i++) {
         if (PIN_FEET[i][0] == port && PIN_FEET[i][1] == pin)
             return m->feet[i] ? 0 : 1;
@@ -561,6 +558,10 @@ static void write_gpio(KfMachine *m, uint32_t addr, uint32_t value)
     odr |= value & 0xFFFFu;
     odr &= ~((value >> 16) & 0xFFFFu);
     mem_write32(m, odr_addr, odr);
+    if (port == KF_SWITCHES_PORT || port == KF_SWITCHES_CLOCK_PORT)
+        kf_switches_step(&m->switches,
+                         (int)(mem_read32(m, GPIO_BASE + KF_SWITCHES_PORT * 0x400u + GPIO_ODR) >> KF_SWITCHES_LOAD & 1u),
+                         (int)(mem_read32(m, GPIO_BASE + KF_SWITCHES_CLOCK_PORT * 0x400u + GPIO_ODR) >> KF_SWITCHES_CLOCK & 1u));
 }
 
 static void mmio_write(KfMachine *m, uint32_t addr, uint32_t value)
@@ -1092,7 +1093,13 @@ void kf_turn_knob(KfMachine *m, int index, int counts)
 void kf_set_button(KfMachine *m, int index, int pressed)
 {
     if (index >= 0 && index < 4)
-        m->buttons[index] = pressed ? 1 : 0;
+        kf_switches_set(&m->switches, index, pressed);
+}
+
+void kf_press_knob(KfMachine *m, int index, int pressed)
+{
+    if (index >= 0 && index < KF_KNOBS)
+        kf_switches_set(&m->switches, 4 + index, pressed);
 }
 
 void kf_set_footswitch(KfMachine *m, int index, int pressed)

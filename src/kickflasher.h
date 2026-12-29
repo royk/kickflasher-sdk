@@ -7,6 +7,7 @@
 #include "kickflasher_midi.h"
 #include "kickflasher_pins.h"
 #include "kickflasher_rings.h"
+#include "kickflasher_switches.h"
 #include "kickflasher_tft.h"
 
 namespace kickflasher
@@ -78,7 +79,7 @@ class Kickflasher
     void StopAdc();
 
     void ProcessAnalogControls();
-    /** Debounce the switches. Holding both footswitches for 1.5 s starts update
+    /** Debounce the switches, those in the knobs included. Holding both footswitches for 1.5 s starts update
         mode, so firmware that calls this can always be replaced over USB. */
     void ProcessDigitalControls();
     void ProcessAllControls()
@@ -110,8 +111,9 @@ class Kickflasher
     Knob                  knob1, knob2, knob3, knob4;
     Knob*                 knobs[KNOB_LAST];
     daisy::AnalogControl  sidechain;
-    daisy::Switch         button1, button2, button3, button4;
-    daisy::Switch*        buttons[BUTTON_LAST];
+    PanelSwitch           button1, button2, button3, button4;
+    PanelSwitch*          buttons[BUTTON_LAST];
+    SwitchScanner         switches; ///< Reads the buttons and the knob switches
     daisy::Switch         footswitch1, footswitch2;
     daisy::Switch*        footswitches[FOOTSWITCH_LAST];
     Tft                   display;

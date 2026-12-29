@@ -36,6 +36,7 @@ effects were on. It is saved a second after you make it.
 | Control | Action |
 | --- | --- |
 | Knobs 1–4 | The four parameters on the current screen. They turn without end |
+| Click a knob | Back to the default value |
 | Left button | Previous effect |
 | Second button | Next effect |
 | Third button | Previous parameter screen. On the Options screen: Individual |

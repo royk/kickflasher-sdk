@@ -208,7 +208,7 @@ static void usage(const char *argv0)
     fprintf(stderr,
             "usage: %s [--elf file] [--bin file] [--ppm file] [--bench blocks]\n"
             "          [--host-audio] [--tone hz] [--wav-in file] [--wav-out file]\n"
-            "          [--knob n counts] [--button n] [--footswitch n]\n"
+            "          [--knob n counts] [--press-knob n] [--button n] [--footswitch n]\n"
             "          [--sidechain hz]\n",
             argv0);
 }
@@ -225,6 +225,7 @@ int main(int argc, char **argv)
     float sidechain_hz = 0.f;
     int knobs[4] = {0, 0, 0, 0};
     int buttons[4] = {0, 0, 0, 0};
+    int knobs_down[4] = {0, 0, 0, 0};
     int feet[2] = {0, 0};
     WavBuffer wav = {0};
 
@@ -259,6 +260,13 @@ int main(int argc, char **argv)
                 return 2;
             }
             knobs[index - 1] = counts;
+        } else if (!strcmp(argv[i], "--press-knob") && i + 1 < argc) {
+            int index = atoi(argv[++i]);
+            if (index < 1 || index > 4) {
+                usage(argv[0]);
+                return 2;
+            }
+            knobs_down[index - 1] = 1;
         } else if (!strcmp(argv[i], "--button") && i + 1 < argc) {
             int index = atoi(argv[++i]);
             if (index < 1 || index > 4) {
@@ -297,6 +305,8 @@ int main(int argc, char **argv)
     for (int i = 0; i < 4; i++) {
         if (buttons[i])
             kf_set_button(m, i, 1);
+        if (knobs_down[i])
+            kf_press_knob(m, i, 1);
     }
     for (int i = 0; i < 2; i++) {
         if (feet[i])

@@ -356,10 +356,11 @@ float Kickflasher::GetKnobValue(KnobIndex k)
 
 void Kickflasher::ProcessDigitalControls()
 {
-    button1.Debounce();
-    button2.Debounce();
-    button3.Debounce();
-    button4.Debounce();
+    const uint8_t down = switches.Read();
+    for(int i = 0; i < BUTTON_LAST; i++)
+        buttons[i]->Debounce((down >> i & 1) != 0);
+    for(int i = 0; i < KNOB_LAST; i++)
+        knobs[i]->DebouncePress((down >> (4 + i) & 1) != 0);
     footswitch1.Debounce();
     footswitch2.Debounce();
     CheckUpdateShortcut();
@@ -428,10 +429,7 @@ void Kickflasher::SetRing(Ring ring, uint8_t r, uint8_t g, uint8_t b)
 
 void Kickflasher::InitButtons()
 {
-    button1.Init(pin_button_1);
-    button2.Init(pin_button_2);
-    button3.Init(pin_button_3);
-    button4.Init(pin_button_4);
+    switches.Init(pin_switches_load, pin_switches_clock, pin_switches_data);
 
     buttons[BUTTON_1] = &button1;
     buttons[BUTTON_2] = &button2;

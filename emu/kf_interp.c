@@ -5,7 +5,7 @@
 
 #include "kf_cpu.h"
 #include "kf_emu.h"
-#include "kf_encoder.h"
+#include "kf_controls.h"
 #include "kf_image.h"
 #include "kf_jit.h"
 
@@ -106,7 +106,7 @@ typedef struct KfInterp {
     int spi1_bytes;
     int spi3_bytes;
     KfEncoder knobs[KF_KNOBS];
-    int buttons[4];
+    KfSwitches switches;
     int feet[2];
     float host_in3[KF_AUDIO_FRAMES];
     uint8_t midi[MIDI_QUEUE]; /* bytes waiting in UART4 */
@@ -120,10 +120,10 @@ typedef struct KfInterp {
     float host_in[KF_AUDIO_FRAMES * 2];
     float host_out[KF_AUDIO_FRAMES * 2];
     uint32_t spi_fast_pc;
+    uint32_t emulator_knobs;
     char stop_reason[160];
 } KfInterp;
 
-static const int PIN_BUTTONS[4][2] = {{1, 12}, {2, 11}, {2, 9}, {2, 8}};
 static const int PIN_FEET[2][2] = {{3, 2}, {1, 6}};
 static const int PIN_TFT_CS[2] = {6, 10};
 static const int PIN_TFT_DC[2] = {1, 7};
@@ -329,10 +329,8 @@ static int pin_level(KfInterp *m, int port, int pin)
 {
     if (port == PIN_SEED3[0] && pin == PIN_SEED3[1])
         return 0;
-    for (int i = 0; i < 4; i++) {
-        if (PIN_BUTTONS[i][0] == port && PIN_BUTTONS[i][1] == pin)
-            return m->buttons[i] ? 0 : 1;
-    }
+    if (port == KF_SWITCHES_CLOCK_PORT && pin == KF_SWITCHES_DATA)
+        return m->switches.shift >> 7;
     for (int i = 0; i < 2; i++) {
         if (PIN_FEET[i][0] == port && PIN_FEET[i][1] == pin)
             return m->feet[i] ? 0 : 1;
@@ -504,6 +502,10 @@ static void write_gpio(KfInterp *m, uint32_t addr, uint32_t value)
     odr |= value & 0xFFFFu;
     odr &= ~((value >> 16) & 0xFFFFu);
     mem_write32(m, odr_addr, odr);
+    if (port == KF_SWITCHES_PORT || port == KF_SWITCHES_CLOCK_PORT)
+        kf_switches_step(&m->switches,
+                         (int)(mem_read32(m, GPIO_BASE + KF_SWITCHES_PORT * 0x400u + GPIO_ODR) >> KF_SWITCHES_LOAD & 1u),
+                         (int)(mem_read32(m, GPIO_BASE + KF_SWITCHES_CLOCK_PORT * 0x400u + GPIO_ODR) >> KF_SWITCHES_CLOCK & 1u));
 }
 
 static void mmio_write(KfInterp *m, uint32_t addr, uint32_t value)
@@ -851,6 +853,7 @@ int kfi_load(KfInterp *m, const uint8_t *data, size_t len)
     m->booted = 0;
     m->stop_reason[0] = 0;
     m->spi_fast_pc = find_spi_fast(m);
+    m->emulator_knobs = 0;
     return 0;
 }
 
@@ -1149,10 +1152,67 @@ void kfi_turn_knob(KfInterp *m, int index, int counts)
         m->knobs[index].left += counts;
 }
 
+/* The stock firmware's EmulatorKnobs in main.cpp, or 0. It is there once main() runs. */
+static uint32_t find_emulator_knobs(KfInterp *m)
+{
+    static const struct { uint32_t base, size; } places[] = {{0x20000000u, 0x20000u}, {0x24000000u, 0x80000u}};
+    if (m->emulator_knobs)
+        return m->emulator_knobs;
+    for (int p = 0; p < 2; p++) {
+        const uint8_t *ram = ram_ptr(m, places[p].base, places[p].size);
+        for (uint32_t i = 0; ram && i + 56 <= places[p].size; i += 4) {
+            uint32_t at = places[p].base + i;
+            /* The name also appears in the code. */
+            if (memcmp(ram + i, "KFKNOBS1", 8) == 0 && (at < m->image.base || at >= m->image.base + m->image.size))
+                return m->emulator_knobs = at;
+        }
+    }
+    return 0;
+}
+
+static float mem_float(KfInterp *m, uint32_t addr)
+{
+    uint32_t bits = mem_read32(m, addr);
+    float value;
+    memcpy(&value, &bits, 4);
+    return value;
+}
+
+float kfi_knob_value(KfInterp *m, int index)
+{
+    uint32_t at = find_emulator_knobs(m);
+    return at && index >= 0 && index < KF_KNOBS ? mem_float(m, at + 8 + (uint32_t)index * 4) : -1.f;
+}
+
+int kfi_move_pot(KfInterp *m, int index, float from, float to)
+{
+    uint32_t at = find_emulator_knobs(m);
+    if (!at || index < 0 || index >= KF_KNOBS)
+        return 0;
+    at += 8 + (uint32_t)index * 4;
+    float total = mem_float(m, at + 16);
+    float value = mem_float(m, at) + total - mem_float(m, at + 32);
+    value = value < 0.f ? 0.f : value > 1.f ? 1.f : value;
+    if (to > from)
+        total += to >= 1.f ? 1.01f - value : (1.f - value) * (to - from) / (1.f - from);
+    else if (to < from)
+        total -= to <= 0.f ? value + 0.01f : value * (from - to) / from;
+    uint32_t bits;
+    memcpy(&bits, &total, 4);
+    mem_write32(m, at + 16, bits);
+    return 1;
+}
+
 void kfi_set_button(KfInterp *m, int index, int pressed)
 {
     if (index >= 0 && index < 4)
-        m->buttons[index] = pressed ? 1 : 0;
+        kf_switches_set(&m->switches, index, pressed);
+}
+
+void kfi_press_knob(KfInterp *m, int index, int pressed)
+{
+    if (index >= 0 && index < KF_KNOBS)
+        kf_switches_set(&m->switches, 4 + index, pressed);
 }
 
 void kfi_set_footswitch(KfInterp *m, int index, int pressed)

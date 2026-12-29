@@ -1,10 +1,10 @@
-import { connectHothouse } from "./kf_hothouse.js?v=boot29";
-import { openMidiClock } from "./kf_midi_clock.js?v=boot29";
+import { connectHothouse } from "./kf_hothouse.js?v=boot31";
+import { openMidiClock } from "./kf_midi_clock.js?v=boot31";
 
 const screen = document.getElementById("screen");
 const ctx = screen.getContext("2d");
 const statusEl = document.getElementById("status");
-const worker = new Worker(new URL("./kf_worker.js?v=boot29", import.meta.url), { type: "module" });
+const worker = new Worker(new URL("./kf_worker.js?v=boot31", import.meta.url), { type: "module" });
 
 const KNOB_COUNTS_PER_TURN = 96; // the knobs are endless
 const defaultLabels = {
@@ -26,6 +26,10 @@ const footLayout = [
 
 const MIN_HOLD_MS = 450;
 const MIN_FOOT_MS = 80;
+const POT_DEGREES = 300;
+const POT_COUNTS = 240; // on firmware that does not tell its values. A slow turn needs as many
+const MIN_CLICK_MS = 150;
+const HOLD_MS = 250; // on a knob, before it counts as pressing
 
 let audioCtx = null;
 let audioNode = null;
@@ -112,6 +116,18 @@ defaultLabels.knobs.forEach((name, index) => {
   knob.innerHTML = `<span class="knob-dial"></span><span class="knob-label">${name}</span>`;
   let turned = 0;
   let rest = 0; // less than one count
+  const showTurned = () => { // the ridges
+    knob.style.setProperty("--turned", `${(turned * 360) / KNOB_COUNTS_PER_TURN}deg`);
+  };
+  // From a real knob with ends, 0..1. The one on the page turns by the same angle.
+  knob.follow = (from, to) => {
+    rest += (to === 1 ? 1 : to === 0 ? -1 : to - from) * POT_COUNTS;
+    const whole = Math.trunc(rest);
+    rest -= whole;
+    turned += (to - from) * POT_DEGREES / 360 * KNOB_COUNTS_PER_TURN;
+    worker.postMessage({ type: "pot", index, from, to, counts: whole });
+    showTurned();
+  };
   knob.turn = (counts) => {
     rest += counts;
     const whole = Math.trunc(rest);
@@ -119,25 +135,64 @@ defaultLabels.knobs.forEach((name, index) => {
     if (!whole) return;
     turned += whole;
     worker.postMessage({ type: "knob", index, counts: whole });
-    knob.style.setProperty("--turned", `${(turned * 360) / KNOB_COUNTS_PER_TURN}deg`); // the ridges
+    showTurned();
   };
   knob.setAttribute("role", "spinbutton");
 
-  let dragging = false;
+  let pressed = false;
+  let pressedAt = 0;
+  let timer = 0;
+  const press = () => {
+    clearTimeout(timer);
+    pressed = true;
+    pressedAt = performance.now();
+    knob.classList.add("held");
+    worker.postMessage({ type: "knob-press", index, pressed: true });
+  };
+  const letGo = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      pressed = false;
+      knob.classList.remove("held");
+      worker.postMessage({ type: "knob-press", index, pressed: false });
+    }, Math.max(0, MIN_CLICK_MS - (performance.now() - pressedAt)));
+  };
+
+  // Dragging turns the knob. A click presses it, and so does holding still, for as long as it lasts.
+  let startY = null;
   let lastY = 0;
+  let dragging = false;
+  let holdTimer = 0;
   knob.addEventListener("pointerdown", (event) => {
-    dragging = true;
-    lastY = event.clientY;
+    startY = lastY = event.clientY;
+    dragging = false;
+    holdTimer = setTimeout(press, HOLD_MS);
     try { knob.setPointerCapture(event.pointerId); } catch (_err) {}
   });
   knob.addEventListener("pointermove", (event) => {
-    if (!dragging) return;
+    if (startY === null) return;
+    if (!dragging && Math.abs(event.clientY - startY) <= 3) return;
+    if (!dragging) {
+      dragging = true;
+      clearTimeout(holdTimer);
+    }
     knob.turn(lastY - event.clientY);
     lastY = event.clientY;
   });
-  const stop = () => { dragging = false; };
+  const stop = (event) => {
+    if (startY === null) return;
+    startY = null;
+    clearTimeout(holdTimer);
+    if (!pressed && !dragging && event.type === "pointerup") press();
+    if (pressed) letGo();
+  };
   knob.addEventListener("pointerup", stop);
   knob.addEventListener("pointercancel", stop);
+  knob.addEventListener("click", (event) => {
+    if (event.detail !== 0) return; // only from the keyboard
+    press();
+    letGo();
+  });
   knob.addEventListener("wheel", (event) => {
     event.preventDefault();
     const pixels = event.deltaY * (event.deltaMode === WheelEvent.DOM_DELTA_PIXEL ? 1 : 33);
@@ -293,7 +348,7 @@ const el = (id) => document.getElementById(id);
 async function ensureAudio() {
   if (!audioCtx) {
     audioCtx = new AudioContext({ sampleRate: 48000, latencyHint: 0 });
-    await audioCtx.audioWorklet.addModule("./kf_audio_worklet.js?v=boot29");
+    await audioCtx.audioWorklet.addModule("./kf_audio_worklet.js?v=boot31");
     audioNode = new AudioWorkletNode(audioCtx, "kf-audio", {
       numberOfInputs: 2,
       outputChannelCount: [2],
@@ -592,7 +647,7 @@ document.getElementById("load-stock").addEventListener("click", () => {
 
 async function useHothouse() {
   hothouse = await connectHothouse({
-    knob: (index, counts) => knobs[index].turn(counts),
+    knob: (index, from, to) => knobs[index].follow(from, to),
     foot: (index, pressed) => (pressed ? feet[index].press() : feet[index].release()),
     connection: (on) => {
       el("hothouse").textContent = on ? "Hothouse connected" : "Waiting for Hothouse";

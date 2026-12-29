@@ -2,7 +2,7 @@
 #ifndef KICKFLASHER_KNOB_H
 #define KICKFLASHER_KNOB_H
 
-#include "daisy_seed.h"
+#include "kickflasher_switches.h"
 
 namespace kickflasher
 {
@@ -13,6 +13,9 @@ namespace kickflasher
     works on the same value, use Value().
 
     Slow turns move in fine steps. Fast ones cover the range in half a turn.
+
+    It is a button, too. Pressing it always turns it a little, so while it is down,
+    small movements do not count.
 */
 class Knob
 {
@@ -36,6 +39,16 @@ class Knob
     float Value() const { return value_; }
     void  SetValue(float value);
 
+    bool  Pressed() const { return press_.Pressed(); }
+    bool  RisingEdge() const { return press_.RisingEdge(); }
+    bool  FallingEdge() const { return press_.FallingEdge(); }
+    float TimeHeldMs() const { return press_.TimeHeldMs(); }
+    /** True once, when the knob is let go without having been turned while it was down. */
+    bool Clicked() const { return clicked_; }
+
+    /** The board class calls this with every reading of the switch. */
+    void DebouncePress(bool down);
+
   private:
     daisy::GPIO a_, b_;
     int         phase_     = 0;
@@ -49,6 +62,12 @@ class Knob
     float             pending_ = 0.f;
     float             delta_   = 0.f;
     float             value_   = 0.5f;
+
+    PanelSwitch press_;
+    bool        held_      = false; // from the first contact until the last
+    bool        turned_    = false; // while held
+    float       held_back_ = 0.f;
+    bool        clicked_   = false;
 };
 
 } // namespace kickflasher

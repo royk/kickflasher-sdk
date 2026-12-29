@@ -53,6 +53,7 @@ freeze_pid=
 sync_pid=
 effects_pid=
 view_pid=
+pots_pid=
 if [ -z "$WASM_FLAG" ]; then
     node emu/web/kf_jit.js --freeze-check firmware/build/Kickflasher.elf &
     freeze_pid=$!
@@ -62,6 +63,8 @@ if [ -z "$WASM_FLAG" ]; then
     effects_pid=$!
     node emu/web/kf_jit.js --freeze-view-check firmware/build/Kickflasher.elf &
     view_pid=$!
+    node emu/web/kf_jit.js --pots-check firmware/build/Kickflasher.elf &
+    pots_pid=$!
 fi
 
 # Fail the suite if the native emulator hangs.
@@ -94,6 +97,7 @@ if [ -n "$freeze_pid" ]; then
     wait "$sync_pid"
     wait "$effects_pid"
     wait "$view_pid"
+    wait "$pots_pid"
 fi
 
 if [ -z "$WASM_FLAG" ]; then

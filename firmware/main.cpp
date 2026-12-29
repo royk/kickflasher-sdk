@@ -142,6 +142,19 @@ static_assert(static_cast<int>(duck::kParamCount) == static_cast<int>(kParamsPer
 static_assert(static_cast<int>(fx::Delay::kParamCount) == static_cast<int>(kParamsPerEffect), "Delay fills two screens");
 static_assert(static_cast<int>(fx::Reverb::kParamCount) == static_cast<int>(kParamsPerEffect), "Reverb fills two screens");
 
+static float defaults[EFFECT_LAST][kParamsPerEffect]; // the values above, for clicking a knob
+
+// For the emulator, which finds this by its name: knobs with ends, as on a Hothouse,
+// cannot work as endless ones without knowing the values.
+struct EmulatorKnobs
+{
+    char  name[8] = {'K', 'F', 'K', 'N', 'O', 'B', 'S', '1'};
+    float value[Kickflasher::KNOB_LAST]; // on the screen
+    float total[Kickflasher::KNOB_LAST]; // all movement so far. Only the emulator writes it
+    float taken[Kickflasher::KNOB_LAST]; // how much of it the values have
+};
+static volatile EmulatorKnobs emulator_knobs;
+
 static int  effect_index = 0; // the screen: an effect, or SCREEN_OPTIONS
 static int  screen_index = 0;
 static int  focus_effect = EFFECT_DRIVE; // the last effect on the screen. The footswitches work it
@@ -368,6 +381,16 @@ static void HandleDryInSwitch()
         switched = false;
 }
 
+static void SetParam(Param& slot, float value)
+{
+    const bool is_tempo = &slot == &effects[EFFECT_FREEZE].param[kTempoParam];
+    if(is_tempo && bar_clock.synced())
+        return;
+    slot.value = Clampf(value, 0.f, 1.f);
+    if(is_tempo)
+        bar_clock.setFromKnob(slot.value);
+}
+
 // Runs in the audio callback, every millisecond: a switch needs eight readings to
 // debounce, and drawing the screen takes far longer than that.
 static void HandleControls()
@@ -400,16 +423,37 @@ static void HandleControls()
 
     for(int i = 0; i < Kickflasher::KNOB_LAST; i++)
     {
-        const float turned = hw.knobs[i]->Delta();
-        if(turned == 0.f || effect_index == SCREEN_OPTIONS)
-            continue;
-        Param&     slot     = ScreenParam(i);
-        const bool is_tempo = &slot == &effects[EFFECT_FREEZE].param[kTempoParam];
-        if(is_tempo && bar_clock.synced())
-            continue;
-        slot.value = Clampf(slot.value + turned, 0.f, 1.f);
-        if(is_tempo)
-            bar_clock.setFromKnob(slot.value);
+        // The parameter that a click sends back to its default, in some 50 ms: a jump would click.
+        static Param* returning[Kickflasher::KNOB_LAST] = {};
+        static float  home[Kickflasher::KNOB_LAST]      = {};
+        const float   left_over = emulator_knobs.total[i] - emulator_knobs.taken[i];
+        const float   from_emulator = fabsf(left_over) < 0.0005f ? left_over : left_over * 0.1f;
+        const float   turned        = hw.knobs[i]->Delta() + from_emulator;
+        emulator_knobs.taken[i]     = emulator_knobs.taken[i] + from_emulator;
+        if(effect_index != SCREEN_OPTIONS && (turned != 0.f || hw.knobs[i]->Clicked()))
+        {
+            Param& slot = ScreenParam(i);
+            if(returning[i] && returning[i] != &slot)
+                SetParam(*returning[i], home[i]);
+            returning[i] = nullptr;
+            if(turned != 0.f)
+                SetParam(slot, slot.value + turned);
+            if(hw.knobs[i]->Clicked())
+            {
+                returning[i] = &slot;
+                home[i]      = defaults[effect_index][screen_index * 4 + i];
+            }
+        }
+        if(returning[i])
+        {
+            const float left = home[i] - returning[i]->value;
+            const bool  near = fabsf(left) < 0.002f;
+            SetParam(*returning[i], near ? home[i] : returning[i]->value + left * 0.1f);
+            if(near)
+                returning[i] = nullptr;
+        }
+        if(effect_index != SCREEN_OPTIONS)
+            emulator_knobs.value[i] = ScreenParam(i).value;
     }
 
     PublishParams();
@@ -862,6 +906,9 @@ int main(void)
 {
     hw.Init();
     LoadOptions();
+    for(int e = 0; e < EFFECT_LAST; e++)
+        for(int i = 0; i < kParamsPerEffect; i++)
+            defaults[e][i] = effects[e].param[i].value;
     hw.StartAdc();
     sample_rate = hw.AudioSampleRate();
 
