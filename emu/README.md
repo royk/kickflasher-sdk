@@ -28,7 +28,7 @@ emu/.venv/bin/python emu/kf_emu.py --ppm /tmp/kickflasher-fb.ppm
 ```
 
 A successful run boots the firmware until `hw.Init()` has talked to the
-TFT and rings, or until audio callbacks and a drawn framebuffer appear.
+TFT and started the ring PWM, or until audio callbacks and a drawn framebuffer appear.
 Stock firmware still draws the Drive screen. `--ppm` writes that
 framebuffer as a 320x240 image.
 

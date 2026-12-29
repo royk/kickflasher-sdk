@@ -54,7 +54,8 @@ does not jump the sound.
 
 Range is the most it may turn down. Key filters what it hears of IN 3: left is
 only the lows, the middle is everything, right is only the highs. The left ring
-shows the level of IN 3, the right ring the gain reduction at 2 dB per LED.
+gets brighter with the level of IN 3, the right ring with the gain reduction, up
+to 24 dB.
 
 ### Freeze
 

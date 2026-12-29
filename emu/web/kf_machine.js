@@ -21,6 +21,7 @@ const QSPI_BASE = 0x52005000;
 const GPIO_BASE = 0x58020000;
 const SPI1_BASE = 0x40013000;
 const SPI3_BASE = 0x40003c00;
+const TIM3_BASE = 0x40000400;
 const TIM2_BASE = 0x40000000;
 const DMA1_BASE = 0x40020000;
 const ADC1_BASE = 0x40022000;
@@ -36,9 +37,6 @@ const SPI_SR = 0x14;
 const SPI_IFCR = 0x18;
 const SPI_TXDR = 0x20;
 const FB_ADDR = 0xc0000000;
-const ADC_DMA_ADDR = 0x30004140;
-const AUDIO_RX_ADDR = 0x30002140;
-const AUDIO_TX_ADDR = 0x30000140;
 const EFFECT_INDEX_ADDR = 0x240007b8;
 const TFT_W = 320;
 const TFT_H = 240;
@@ -745,7 +743,20 @@ export class KfMachine {
     }
   }
 
+  // Where a DMA1 stream reads or writes memory. 0 until it is started.
+  dmaMemory(stream) {
+    return this.read32(DMA1_BASE + 0x1c + stream * 0x18) >>> 0;
+  }
+
+  // Streams 0 and 1 carry audio. Which one goes to the codec depends on the Seed.
+  audioBuffer(toCodec) {
+    const dir = (this.read32(DMA1_BASE + 0x10) >>> 6) & 3;
+    return this.dmaMemory((dir === 1) === toCodec ? 0 : 1);
+  }
+
   fillAdc() {
+    const buffer = this.dmaMemory(2);
+    if (!buffer) return;
     const buf = new Uint8Array(8);
     for (let i = 0; i < 4; i++) {
       const k = Math.max(0, Math.min(1, this.knobs[i]));
@@ -753,7 +764,7 @@ export class KfMachine {
       buf[i * 2] = s & 255;
       buf[i * 2 + 1] = s >>> 8;
     }
-    this.mu.mem_write(ADC_DMA_ADDR, buf);
+    this.mu.mem_write(buffer, buf);
   }
 
   dmaEnabled(stream) {
@@ -777,11 +788,11 @@ export class KfMachine {
         view.setInt32(i * 4, sample & 0xffffff, true);
       }
     }
-    this.mu.mem_write(AUDIO_RX_ADDR + offset * 4, payload);
+    this.mu.mem_write(this.audioBuffer(false) + offset * 4, payload);
   }
 
   captureAudioTx(offset, words) {
-    const raw = this.mu.mem_read(AUDIO_TX_ADDR + offset * 4, words * 4);
+    const raw = this.mu.mem_read(this.audioBuffer(true) + offset * 4, words * 4);
     const view = new DataView(raw.buffer, raw.byteOffset, raw.byteLength);
     for (let i = 0; i < words; i++) this.hostOut[i] = view.getInt32(i * 4, true) / 8388607;
   }
@@ -856,7 +867,7 @@ export class KfMachine {
         return;
       }
     }
-    if ((this.spi1Bytes > 0 && this.spi3Bytes > 0) || this.audioCallbacks > 0 || this.fbNonzero() > 100) {
+    if ((this.spi1Bytes > 0 && (this.spi3Bytes > 0 || (this.read32(TIM3_BASE) & 1))) || this.audioCallbacks > 0 || this.fbNonzero() > 100) {
       this.booted = true;
       return;
     }

@@ -63,7 +63,7 @@ function heapU16(ptr, count) {
 function postFrame() {
   const fbPtr = Module._kf_framebuffer(machine);
   const fb = fbPtr ? heapU16(fbPtr, 320 * 240) : new Uint16Array(320 * 240);
-  const leds = new Uint8Array(24 * 3);
+  const leds = new Uint8Array(2 * 3);
   const ledPtr = Module._malloc(leds.length);
   Module._kf_leds(machine, ledPtr, leds.length);
   leds.set(Module.HEAPU8.subarray(ledPtr, ledPtr + leds.length));

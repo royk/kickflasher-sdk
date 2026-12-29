@@ -101,7 +101,7 @@ class Kickflasher
 
     void ClearLeds();
     void UpdateLeds();
-    void SetRingLed(Ring ring, int pixel, uint8_t r, uint8_t g, uint8_t b);
+    /** Set the one color of a footswitch light. UpdateLeds() shows it. */
     void SetRing(Ring ring, uint8_t r, uint8_t g, uint8_t b);
 
     daisy::DaisySeed      seed;

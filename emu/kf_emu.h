@@ -10,7 +10,7 @@ extern "C" {
 #define KF_TFT_W 320
 #define KF_TFT_H 240
 #define KF_FB_PIXELS (KF_TFT_W * KF_TFT_H)
-#define KF_LED_COUNT 24
+#define KF_RING_COUNT 2
 #define KF_AUDIO_FRAMES 48
 #define KF_SAMPLE_RATE 48000
 #define KF_SIDECHAIN_MAGIC_ADDR 0x30007F00u
@@ -47,6 +47,7 @@ int kf_run_audio_block(KfMachine *m, const float *in_lr, float *out_lr, int fram
 int kf_run_idle(KfMachine *m, int usec);
 
 const uint16_t *kf_framebuffer(KfMachine *m);
+/* One RGB color per footswitch, left first. */
 void kf_leds(KfMachine *m, uint8_t *rgb, int nbytes);
 
 int kf_effect_index(KfMachine *m);

@@ -8,13 +8,12 @@
 
 namespace kickflasher
 {
-/** Two daisy-chained WS2812 rings, 12 LEDs each.
+/** The light at each footswitch: one RGB color per side.
 
-    Pixel order is left ring (footswitch 1) then right ring (footswitch 2).
-    Color order on the wire is GRB, the WS2812 default.
-
-    LED count and part type are guesses. If the hardware uses 8- or 16-pixel
-    rings, change kLedsPerRing in kickflasher_pins.h.
+    Works the same for an LED ring and for a single RGB LED. Each color has its
+    own PWM output, which switches a transistor on the LED's cathode.
+    Ring 0 is at footswitch 1 (left), ring 1 at footswitch 2 (right).
+    Uses TIM3 and TIM5.
 */
 class Rings
 {
@@ -24,18 +23,16 @@ class Rings
     void Init();
 
     void Clear();
-    void SetPixel(int index, uint8_t r, uint8_t g, uint8_t b);
     void SetRing(int ring, uint8_t r, uint8_t g, uint8_t b);
-    void SetRingPixel(int ring, int pixel, uint8_t r, uint8_t g, uint8_t b);
 
-    /** Encode and clock the current colors out on SPI3. Call from the main loop. */
+    /** Put the colors set since the last call on the LEDs. */
     void Show();
 
   private:
-    void Encode();
-
-    daisy::SpiHandle spi_;
-    uint8_t          rgb_[kRingLedCount][3];
+    daisy::PWMHandle left_;
+    daisy::PWMHandle right_;
+    uint32_t         ticks_ = 0; ///< PWM period in timer ticks
+    uint8_t          rgb_[kRingCount][3];
 };
 
 } // namespace kickflasher

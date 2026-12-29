@@ -610,24 +610,33 @@ static void DrawUi(float dt)
     hw.display.Update();
 }
 
-static void DrawMeter(Kickflasher::Ring ring, float lit, ui::Rgb c)
+// Each side shows one color, so a meter is a brightness.
+static void DrawMeter(Kickflasher::Ring ring, float level, ui::Rgb c)
 {
-    for(int i = 0; i < kLedsPerRing; i++)
-    {
-        float a = Clampf(lit - i, 0.f, 1.f) * 0.6f;
-        hw.SetRingLed(ring, i, c.r * a, c.g * a, c.b * a);
-    }
+    const float a = Clampf(level, 0.f, 1.f) * 0.6f;
+    hw.SetRing(ring, c.r * a, c.g * a, c.b * a);
+}
+
+// The color of a ring that flashes each time a loop starts over. head is the
+// position in the loop, 0..1, or negative when nothing plays.
+static void DrawLoopRing(Kickflasher::Ring ring, float head, ui::Rgb base, ui::Rgb flash)
+{
+    const float a = head < 0.f ? 0.f : Clampf(1.f - head * 4.f, 0.f, 1.f);
+    hw.SetRing(ring,
+               base.r + (flash.r - base.r) * a,
+               base.g + (flash.g - base.g) * a,
+               base.b + (flash.b - base.b) * a);
 }
 
 // The right footswitch freezes on every screen, so its ring always tells.
 static void DrawFreezeRing(const sl::EngineStatus& now)
 {
     const float a = sl::freezeLed(now, System::GetNow() * 0.001) * 0.6f;
-    hw.SetRing(Kickflasher::RING_RIGHT, 90 * a, 190 * a, 255 * a);
-    if(now.freeze == sl::FreezeState::Frozen && now.freezeHeadFrac >= 0.f)
-        hw.SetRingLed(Kickflasher::RING_RIGHT,
-                      static_cast<int>(now.freezeHeadFrac * kLedsPerRing) % kLedsPerRing,
-                      200, 220, 255);
+    const ui::Rgb base = {static_cast<uint8_t>(90 * a),
+                          static_cast<uint8_t>(190 * a),
+                          static_cast<uint8_t>(255 * a)};
+    const bool frozen = now.freeze == sl::FreezeState::Frozen;
+    DrawLoopRing(Kickflasher::RING_RIGHT, frozen ? now.freezeHeadFrac : -1.f, base, {200, 220, 255});
 }
 
 static void DrawRings()
@@ -637,11 +646,9 @@ static void DrawRings()
     if(effect_index == EFFECT_FREEZE)
     {
         if(dry_in)
-            hw.SetRing(Kickflasher::RING_LEFT, 60, 18, 4);
-        if(now.odHeadFrac >= 0.f)
-            hw.SetRingLed(Kickflasher::RING_LEFT,
-                          static_cast<int>(now.odHeadFrac * kLedsPerRing) % kLedsPerRing,
-                          dry_in ? 255 : 30, dry_in ? 100 : 130, dry_in ? 30 : 130);
+            DrawLoopRing(Kickflasher::RING_LEFT, now.odHeadFrac, {60, 18, 4}, {255, 100, 30});
+        else
+            DrawLoopRing(Kickflasher::RING_LEFT, now.odHeadFrac, {0, 0, 0}, {30, 130, 130});
         DrawFreezeRing(now);
         hw.UpdateLeds();
         return;
@@ -650,9 +657,9 @@ static void DrawRings()
     {
         if(effect_index == EFFECT_DUCKER)
         {
-            // Level of IN 3, and gain reduction at 2 dB per LED.
-            DrawMeter(Kickflasher::RING_LEFT, press_scene.key() * kLedsPerRing, {48, 196, 196});
-            DrawMeter(Kickflasher::RING_RIGHT, press_scene.reduction() * 0.5f, {255, 84, 32});
+            // Level of IN 3, and gain reduction. Brightest at 24 dB.
+            DrawMeter(Kickflasher::RING_LEFT, press_scene.key(), {48, 196, 196});
+            DrawMeter(Kickflasher::RING_RIGHT, press_scene.reduction() / 24.f, {255, 84, 32});
         }
         else if(effect_index == EFFECT_DRIVE)
         {

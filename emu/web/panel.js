@@ -236,16 +236,6 @@ footLayout.forEach((spec, index) => {
   feet.push(foot);
 });
 
-function ringColor(leds, offset) {
-  let r = 0, g = 0, b = 0;
-  for (let i = 0; i < 12; i++) {
-    r += leds[(offset + i) * 3] || 0;
-    g += leds[(offset + i) * 3 + 1] || 0;
-    b += leds[(offset + i) * 3 + 2] || 0;
-  }
-  return [Math.round(r / 12), Math.round(g / 12), Math.round(b / 12)];
-}
-
 function paintRing(el, rgb) {
   const [r, g, b] = rgb;
   const lit = r + g + b > 12;
@@ -267,7 +257,7 @@ function drawFrame(framebuffer, leds) {
     image.data[o + 3] = 255;
   }
   ctx.putImageData(image, 0, 0);
-  const rings = [ringColor(leds, 0), ringColor(leds, 12)];
+  const rings = [leds.slice(0, 3), leds.slice(3, 6)];
   rings.forEach((rgb, index) => {
     paintRing(document.querySelector(`.foot[data-foot="${index}"] .foot-ring`), rgb);
   });

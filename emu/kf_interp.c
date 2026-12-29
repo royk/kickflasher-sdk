@@ -50,6 +50,8 @@
 #define SPI1_BASE 0x40013000u
 #define SPI3_BASE 0x40003C00u
 #define TIM2_BASE 0x40000000u
+#define TIM3_BASE 0x40000400u
+#define TIM5_BASE 0x40000C00u
 #define UART4_BASE 0x40004C00u
 #define MIDI_QUEUE 256
 #define DMA1_BASE 0x40020000u
@@ -76,18 +78,12 @@
 #define IRQ_DMA1_STREAM1 (16 + 12)
 
 #define FB_ADDR 0xC0000000u
-#define ADC_DMA_ADDR 0x30004140u
-#define AUDIO_RX_ADDR 0x30002140u
-#define AUDIO_TX_ADDR 0x30000140u
 
 #define SLICE_INSNS 80000
 #define RUN_SLICE_INSNS 12000
 #define HANDLER_INSNS 480000
 #define HANDLER_STEP 4000
 #define MAX_RAM_BLOCKS 64
-#define RING_BYTES_PER_LED 12
-#define RING_RESET_BYTES 32
-#define RING_FRAME_BYTES (KF_LED_COUNT * RING_BYTES_PER_LED + RING_RESET_BYTES)
 
 static uint32_t find_spi_fast(KfInterp *m);
 
@@ -122,9 +118,6 @@ typedef struct KfInterp {
     int use_host_audio;
     float host_in[KF_AUDIO_FRAMES * 2];
     float host_out[KF_AUDIO_FRAMES * 2];
-    uint8_t ring_shift[RING_FRAME_BYTES];
-    int ring_shift_len;
-    uint8_t leds[KF_LED_COUNT * 3];
     uint32_t spi_fast_pc;
     char stop_reason[160];
 } KfInterp;
@@ -487,41 +480,12 @@ static int mmio_read(KfInterp *m, uint32_t addr, uint32_t *out)
     return 0;
 }
 
-static void decode_rings(KfInterp *m)
-{
-    if (m->ring_shift_len < KF_LED_COUNT * RING_BYTES_PER_LED)
-        return;
-    for (int led = 0; led < KF_LED_COUNT; led++) {
-        uint8_t grb[3] = {0, 0, 0};
-        for (int c = 0; c < 3; c++) {
-            uint8_t value = 0;
-            const uint8_t *src = m->ring_shift + led * RING_BYTES_PER_LED + c * 4;
-            for (int i = 0; i < 4; i++) {
-                uint8_t hi = (src[i] >> 4) & 0x0F;
-                uint8_t lo = src[i] & 0x0F;
-                value = (uint8_t)((value << 1) | (hi == 0x0C));
-                value = (uint8_t)((value << 1) | (lo == 0x0C));
-            }
-            grb[c] = value;
-        }
-        m->leds[led * 3 + 0] = grb[1];
-        m->leds[led * 3 + 1] = grb[0];
-        m->leds[led * 3 + 2] = grb[2];
-    }
-}
-
 static void spi_tx(KfInterp *m, uint32_t base, uint8_t byte)
 {
     if (base == SPI1_BASE) {
         m->spi1_bytes++;
     } else {
         m->spi3_bytes++;
-        if (m->ring_shift_len < RING_FRAME_BYTES)
-            m->ring_shift[m->ring_shift_len++] = byte;
-        if (m->ring_shift_len >= KF_LED_COUNT * RING_BYTES_PER_LED)
-            decode_rings(m);
-        if (m->ring_shift_len >= RING_FRAME_BYTES)
-            m->ring_shift_len = 0;
     }
 }
 
@@ -712,6 +676,20 @@ static void write_sidechain_mailbox(KfInterp *m)
     }
 }
 
+/* Where a DMA1 stream reads or writes memory. The addresses depend on how the
+ * firmware was linked. 0 until the firmware starts the stream. */
+static uint32_t dma_memory(KfInterp *m, int stream)
+{
+    return mem_read32(m, DMA1_BASE + 0x1Cu + (uint32_t)stream * 0x18u);
+}
+
+/* Streams 0 and 1 carry audio. Which one goes to the codec depends on the Seed. */
+static uint32_t audio_buffer(KfInterp *m, int to_codec)
+{
+    uint32_t dir = (mem_read32(m, DMA1_BASE + 0x10u) >> 6) & 3u;
+    return dma_memory(m, (dir == 1u) == (to_codec != 0) ? 0 : 1);
+}
+
 static void fill_adc(KfInterp *m)
 {
     uint16_t samples[5];
@@ -724,9 +702,12 @@ static void fill_adc(KfInterp *m)
         samples[i] = (uint16_t)(k * 65535.f);
     }
     samples[4] = sidechain_adc(m->host_in3[0]);
+    uint32_t buffer = dma_memory(m, 2);
+    if (!buffer)
+        return;
     for (int i = 0; i < 5; i++) {
-        raw_write(m, ADC_DMA_ADDR + (uint32_t)i * 2u, 1, samples[i] & 0xFF);
-        raw_write(m, ADC_DMA_ADDR + (uint32_t)i * 2u + 1u, 1, samples[i] >> 8);
+        raw_write(m, buffer + (uint32_t)i * 2u, 1, samples[i] & 0xFF);
+        raw_write(m, buffer + (uint32_t)i * 2u + 1u, 1, samples[i] >> 8);
     }
 }
 
@@ -764,16 +745,18 @@ static void fill_audio_rx(KfInterp *m, uint32_t offset, int words)
             payload[i] = ((int32_t)sample) & 0xFFFFFF;
         }
     }
+    uint32_t buffer = audio_buffer(m, 0);
     for (int i = 0; i < words; i++)
-        mem_write32(m, AUDIO_RX_ADDR + (offset + (uint32_t)i) * 4u, (uint32_t)payload[i]);
+        mem_write32(m, buffer + (offset + (uint32_t)i) * 4u, (uint32_t)payload[i]);
 }
 
 static void capture_audio_tx(KfInterp *m, uint32_t offset, int words)
 {
     if (!m->use_host_audio)
         return;
+    uint32_t buffer = audio_buffer(m, 1);
     for (int i = 0; i < words; i++)
-        m->host_out[i] = sai_to_float((int32_t)mem_read32(m, AUDIO_TX_ADDR + (offset + (uint32_t)i) * 4u));
+        m->host_out[i] = sai_to_float((int32_t)mem_read32(m, buffer + (offset + (uint32_t)i) * 4u));
 }
 
 static void service_audio(KfInterp *m)
@@ -1130,9 +1113,22 @@ static int boot_ready_full(KfInterp *m)
     return m->audio_callbacks >= 8 && m->spi1_bytes > 153600 && kfi_fb_nonzero(m) > 1000;
 }
 
+/* One color channel, 0..255, from the duty cycle of a timer output. */
+static uint8_t pwm_level(KfInterp *m, uint32_t tim, int channel)
+{
+    uint32_t running = mem_read32(m, tim) & 1u;
+    uint32_t enabled = (mem_read32(m, tim + 0x20u) >> ((channel - 1) * 4)) & 1u;
+    if (!running || !enabled)
+        return 0;
+    uint64_t period = (uint64_t)mem_read32(m, tim + 0x2Cu) + 1u;
+    uint64_t duty = mem_read32(m, tim + 0x34u + (uint32_t)(channel - 1) * 4u);
+    uint64_t level = (duty * 255u + period / 2u) / period;
+    return level > 255u ? 255u : (uint8_t)level;
+}
+
 static int boot_reached_init(KfInterp *m)
 {
-    return (m->spi1_bytes > 0 && m->spi3_bytes > 0) || m->audio_callbacks > 0
+    return (m->spi1_bytes > 0 && (m->spi3_bytes > 0 || (mem_read32(m, TIM3_BASE) & 1u))) || m->audio_callbacks > 0
            || kfi_fb_nonzero(m) > 100;
 }
 
@@ -1224,8 +1220,11 @@ int kfi_run_idle(KfInterp *m, int usec)
 
 void kfi_leds(KfInterp *m, uint8_t *rgb, int nbytes)
 {
-    int n = nbytes < (int)sizeof(m->leds) ? nbytes : (int)sizeof(m->leds);
-    memcpy(rgb, m->leds, (size_t)n);
+    const uint8_t level[KF_RING_COUNT * 3] = {
+        pwm_level(m, TIM3_BASE, 1), pwm_level(m, TIM3_BASE, 2), pwm_level(m, TIM3_BASE, 4),
+        pwm_level(m, TIM5_BASE, 1), pwm_level(m, TIM5_BASE, 2), pwm_level(m, TIM5_BASE, 3),
+    };
+    memcpy(rgb, level, (size_t)(nbytes < (int)sizeof(level) ? nbytes : (int)sizeof(level)));
 }
 
 int kfi_audio_callbacks(KfInterp *m) { return m->audio_callbacks; }

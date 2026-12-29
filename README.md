@@ -18,7 +18,7 @@ schematic freezes the wiring. Details live in [docs/pinout.md](docs/pinout.md).
 - MIDI IN and MIDI OUT jacks (MIDI OUT is not used yet)
 - 4 knobs, 4 buttons, 2 footswitches
 - 2" IPS TFT (assumed ST7789, 320x240 landscape)
-- 2 RGB LED rings (assumed WS2812, 12 pixels each)
+- An RGB LED ring at each footswitch, one color at a time per ring
 
 ## Layout
 
@@ -244,7 +244,7 @@ The class follows Daisy Pod:
 | `hw.ProcessAllControls()` | same |
 | `hw.StartAudio()` | same |
 | `hw.midi` UART | `hw.midi_jack` (MIDI IN), `hw.midi` (USB) |
-| `hw.led1`, `hw.led2` | `hw.SetRing()` / `hw.SetRingLed()` |
+| `hw.led1`, `hw.led2` | `hw.SetRing()` |
 | — | `hw.display` |
 
 ## License

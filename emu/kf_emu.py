@@ -123,6 +123,7 @@ QSPI_BASE = 0x52005000
 GPIO_BASE = 0x58020000
 SPI1_BASE = 0x40013000
 SPI3_BASE = 0x40003C00
+TIM3_BASE = 0x40000400
 TIM2_BASE = 0x40000000
 DMA1_BASE = 0x40020000
 ADC1_BASE = 0x40022000
@@ -171,9 +172,6 @@ IRQ_DMA1_STREAM1 = 16 + 12
 TFT_W = 320
 TFT_H = 240
 FB_ADDR = 0xC0000000
-ADC_DMA_ADDR = 0x30004140
-AUDIO_RX_ADDR = 0x30002140
-AUDIO_TX_ADDR = 0x30000140
 EFFECT_INDEX_ADDR = 0x240049d8
 
 # Vector table of each kind of image: internal flash, BOOT_SRAM, BOOT_QSPI.
@@ -769,14 +767,26 @@ class KickflasherMachine:
         cr = self._read32(DMA1_BASE + 0x10 + stream * 0x18)
         return bool(cr & 1)
 
+    def _dma_memory(self, stream: int) -> int:
+        """Where a DMA1 stream reads or writes memory. 0 until it is started."""
+        return self._read32(DMA1_BASE + 0x1C + stream * 0x18)
+
+    def _audio_buffer(self, to_codec: bool) -> int:
+        # Streams 0 and 1 carry audio. Which one goes to the codec depends on the Seed.
+        direction = (self._read32(DMA1_BASE + 0x10) >> 6) & 3
+        return self._dma_memory(0 if (direction == 1) == to_codec else 1)
+
     def _fill_adc(self) -> None:
+        buffer = self._dma_memory(2)
+        if not buffer:
+            return
         samples = []
         for knob in self.knobs:
             samples.append(int(max(0.0, min(1.0, knob)) * 65535) & 0xFFFF)
         # Fifth channel is IN 3. Mid-scale is silence until a host feeds it.
         samples.append(32768)
         blob = b"".join(struct.pack("<H", s) for s in samples)
-        self.mu.mem_write(ADC_DMA_ADDR, blob)
+        self.mu.mem_write(buffer, blob)
 
     def _audio_block_words(self) -> int:
         # 48 frames * 2 channels.
@@ -788,7 +798,7 @@ class KickflasherMachine:
         half = self.audio_phase & 1
         words = self._audio_block_words()
         offset = 0 if half == 0 else words
-        rx = AUDIO_RX_ADDR + offset * 4
+        rx = self._audio_buffer(False) + offset * 4
         # 24-bit samples in the low bits of each 32-bit slot, matching libDaisy.
         payload = bytearray()
         t = self.audio_callbacks
@@ -808,7 +818,7 @@ class KickflasherMachine:
             self.pending_audio_measure = (offset, words)
 
     def _measure_audio(self, offset: int, words: int) -> None:
-        raw = bytes(self.mu.mem_read(AUDIO_TX_ADDR + offset * 4, words * 4))
+        raw = bytes(self.mu.mem_read(self._audio_buffer(True) + offset * 4, words * 4))
         peak = 0
         for i in range(words):
             sample = struct.unpack_from("<i", raw, i * 4)[0]
@@ -946,6 +956,7 @@ class KickflasherMachine:
             "slices": self.slices,
             "spi1_bytes": self.spi_bytes[SPI1_BASE],
             "spi3_bytes": self.spi_bytes[SPI3_BASE],
+            "ring_pwm": self._read32(TIM3_BASE) & 1,
             "tft_commands": self.tft_commands[:16],
             "fb_nonzero": fb["nonzero"],
             "audio_callbacks": self.audio_callbacks,
@@ -1001,7 +1012,7 @@ def run(args: argparse.Namespace) -> int:
 
     snap = machine.snapshot()
     print(f"pc=0x{snap['pc']:08x} slices={snap['slices']}")
-    print(f"spi1_bytes={snap['spi1_bytes']} spi3_bytes={snap['spi3_bytes']}")
+    print(f"spi1_bytes={snap['spi1_bytes']} ring_pwm={snap['ring_pwm']}")
     print(f"tft_commands={[hex(c) for c in snap['tft_commands']]}")
     print(f"framebuffer_nonzero={snap['fb_nonzero']}")
     print(f"audio_callbacks={snap['audio_callbacks']} audio_peak={snap['audio_peak']}")
@@ -1017,7 +1028,7 @@ def run(args: argparse.Namespace) -> int:
         machine.write_ppm(Path(args.ppm))
         print(f"wrote {args.ppm}")
     reached_init = (
-        (snap["spi1_bytes"] > 0 and snap["spi3_bytes"] > 0)
+        (snap["spi1_bytes"] > 0 and (snap["spi3_bytes"] > 0 or snap["ring_pwm"]))
         or snap["audio_callbacks"] > 0
         or snap["fb_nonzero"] > 100
     )

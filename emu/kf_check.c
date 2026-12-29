@@ -70,6 +70,27 @@ static double goertzel(const float *sig, int n, float freq)
     return s1 * s1 + s2 * s2 - coeff * s1 * s2;
 }
 
+/* Both rings show the color of the effect. */
+static int check_rings(KfMachine *m, const char *effect, int r, int g, int b)
+{
+    uint8_t rgb[KF_RING_COUNT * 3] = {0};
+    const uint8_t want[KF_RING_COUNT * 3] = {
+        (uint8_t)r, (uint8_t)g, (uint8_t)b, (uint8_t)r, (uint8_t)g, (uint8_t)b};
+    for (int i = 0; i < 100; i++) {
+        kf_leds(m, rgb, sizeof(rgb));
+        if (memcmp(rgb, want, sizeof(rgb)) == 0) {
+            printf("PASS rings %s=%d,%d,%d\n", effect, r, g, b);
+            return 0;
+        }
+        if (kf_run_slice(m, 80000) != 0)
+            break;
+    }
+    char buf[120];
+    snprintf(buf, sizeof(buf), "%s shows %d,%d,%d and %d,%d,%d, expected %d,%d,%d", effect,
+             rgb[0], rgb[1], rgb[2], rgb[3], rgb[4], rgb[5], r, g, b);
+    return fail("rings", buf);
+}
+
 static int check_boot_and_drive(KfMachine *m)
 {
     double t0 = now_sec();
@@ -97,7 +118,7 @@ static int check_boot_and_drive(KfMachine *m)
         return fail("drive", buf);
     }
     printf("PASS drive hash=%08x\n", hash);
-    return 0;
+    return check_rings(m, "drive", 180, 70, 10);
 }
 
 static int check_tone(KfMachine *m)
@@ -203,7 +224,7 @@ static int check_next_fx(KfMachine *m)
     }
     printf("PASS next-fx effect=%d hash=%08x sec=%.3f\n",
            kf_effect_index(m), fb_hash(m), now_sec() - t0);
-    return 0;
+    return check_rings(m, "tremolo", 10, 140, 160);
 }
 
 static int pump_audio(KfMachine *m, int blocks)

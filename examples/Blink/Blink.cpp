@@ -1,28 +1,38 @@
-// Chase a pixel around both footswitch rings.
+// Fade both footswitch rings through the color wheel, half a turn apart.
 #include "kickflasher.h"
 
 using namespace kickflasher;
 
 Kickflasher hw;
 
+static void SetWheel(Kickflasher::Ring ring, int pos)
+{
+    pos %= 768;
+    int up   = pos % 256;
+    int down = 255 - up;
+    if(pos < 256)
+        hw.SetRing(ring, down, up, 0);
+    else if(pos < 512)
+        hw.SetRing(ring, 0, down, up);
+    else
+        hw.SetRing(ring, up, 0, down);
+}
+
 int main(void)
 {
     hw.Init();
 
-    int  pixel = 0;
-    bool on    = false;
+    int pos = 0;
 
     while(1)
     {
-        hw.ClearLeds();
-        hw.SetRingLed(Kickflasher::RING_LEFT, pixel, 0, 180, 200);
-        hw.SetRingLed(Kickflasher::RING_RIGHT, pixel, 220, 140, 20);
+        SetWheel(Kickflasher::RING_LEFT, pos);
+        SetWheel(Kickflasher::RING_RIGHT, pos + 384);
         hw.UpdateLeds();
 
-        hw.seed.SetLed(on);
-        on = !on;
+        hw.seed.SetLed((pos / 64) & 1);
 
-        pixel = (pixel + 1) % kLedsPerRing;
-        hw.DelayMs(60);
+        pos = (pos + 4) % 768;
+        hw.DelayMs(16);
     }
 }

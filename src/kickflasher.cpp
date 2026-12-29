@@ -423,15 +423,6 @@ void Kickflasher::UpdateLeds()
     rings.Show();
 }
 
-void Kickflasher::SetRingLed(Ring    ring,
-                             int     pixel,
-                             uint8_t r,
-                             uint8_t g,
-                             uint8_t b)
-{
-    rings.SetRingPixel(static_cast<int>(ring), pixel, r, g, b);
-}
-
 void Kickflasher::SetRing(Ring ring, uint8_t r, uint8_t g, uint8_t b)
 {
     rings.SetRing(static_cast<int>(ring), r, g, b);

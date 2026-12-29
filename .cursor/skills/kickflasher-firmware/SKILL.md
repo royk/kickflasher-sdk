@@ -34,7 +34,7 @@ Treat the SDK root as `KICKFLASHER_SDK_DIR`.
 | `src/kickflasher.h` | Board class and public members |
 | `src/kickflasher_pins.h` | Proposed Seed pin map. Contract until a schematic replaces it |
 | `src/kickflasher_tft.h` | 320x240 RGB565 TFT helpers |
-| `src/kickflasher_rings.h` | Two WS2812 rings, 12 pixels each |
+| `src/kickflasher_rings.h` | The light at each footswitch, one RGB color per side |
 | `sdk.mk` | Adds the three `src/*.cpp` files and include paths |
 | `firmware/` | Stock Drive, Tremolo, Ducker, and Freeze image |
 | `examples/Blink` | Rings |
@@ -118,7 +118,7 @@ Public members and methods that exist on `Kickflasher`:
 - Display: `hw.display.Width()`, `Height()`, `Fill`, `DrawPixel`, `DrawLine`, `DrawRect`, `WriteChar`, `WriteString`, `Update`, `UpdateRect`, `SetBacklight`, `Framebuffer`
 - Color: `Rgb565(r, g, b)`
 - Fonts used by the examples: `Font_7x10`, `Font_11x18`, `Font_6x8`
-- Rings: `hw.ClearLeds()`, `hw.SetRing(ring, r, g, b)`, `hw.SetRingLed(ring, pixel, r, g, b)`, `hw.UpdateLeds()`
+- Rings: `hw.ClearLeds()`, `hw.SetRing(ring, r, g, b)`, `hw.UpdateLeds()`. Each ring shows one color, there are no separate pixels
 - Ring ids: `Kickflasher::RING_LEFT`, `Kickflasher::RING_RIGHT`
 - Audio: `StartAudio`, `ChangeAudioCallback`, `StopAudio`, `SetAudioSampleRate`, `AudioSampleRate`, `SetAudioBlockSize`, `AudioBlockSize`, `AudioCallbackRate`
 - Other: `hw.DelayMs`, `hw.seed`, `hw.midi`
